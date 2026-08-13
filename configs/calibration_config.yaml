@@ -1,0 +1,35 @@
+calibration:
+  method: "isotonic"    # "isotonic" | "platt"
+  per_task: true        # separate calibrators per task/part
+  clip_min: 0.0
+  clip_max: 9.0
+
+writing:
+  task1:
+    contexts: ["task1"]
+    n_bins: 15            # for reliability diagram
+  task2:
+    contexts: ["task2"]
+    n_bins: 15
+
+speaking:
+  per_part: true
+  contexts: ["part1", "part2", "part3"]
+  n_bins: 15
+
+safety:
+  # Writing
+  off_topic_max_score: 4.0
+  too_short_min_words: 100
+  too_short_max_score: 4.0
+  partial_topic_max_tr: 5.5
+  max_repetition_ratio: 0.60
+  repetition_max_lr: 4.5
+
+  # Speaking
+  min_audio_duration_s: 10.0
+  too_short_speech_max: 3.0
+  max_silence_ratio: 0.60
+  silence_max_fc: 4.0
+  max_filler_ratio: 0.25
+  filler_max_fc: 5.0

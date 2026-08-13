@@ -1,0 +1,86 @@
+stages:
+  raw_data_pull:
+    cmd: python -c "import dvc; print('Pull from S3 via DVC')"
+    deps:
+      - data/.dvc
+    outs:
+      - data/raw/writing/
+      - data/raw/speaking/
+
+  label_qc:
+    cmd: >
+      python -m data_pipeline.label_qc.run_qc
+        --input data/raw/writing/
+        --output data/processed/writing_qc/
+        --config configs/writing_config.yaml
+    deps:
+      - data/raw/writing/
+      - data_pipeline/label_qc/llm_voter.py
+      - data_pipeline/label_qc/vote_aggregator.py
+      - data_pipeline/label_qc/qc_filter.py
+    outs:
+      - data/processed/writing_qc/
+
+  augment:
+    cmd: >
+      python -m data_pipeline.augmentation.run_augment
+        --input data/processed/writing_qc/
+        --output data/processed/writing_augmented/
+    deps:
+      - data/processed/writing_qc/
+      - data_pipeline/augmentation/band_balancer.py
+      - data_pipeline/augmentation/essay_mixer.py
+      - data_pipeline/augmentation/llm_generator.py
+    outs:
+      - data/processed/writing_augmented/
+
+  train_writing:
+    cmd: >
+      python -m writing.training.run_train
+        --data data/processed/writing_augmented/
+        --config configs/writing_config.yaml
+    deps:
+      - data/processed/writing_augmented/
+      - writing/model/t5_scorer.py
+      - writing/training/trainer.py
+      - writing/training/loss.py
+    outs:
+      - checkpoints/writing/
+
+  train_speaking:
+    cmd: >
+      python -m speaking.training.run_train
+        --data data/processed/speaking/
+        --config configs/speaking_config.yaml
+    deps:
+      - data/processed/speaking/
+      - speaking/model/criterion_regressors.py
+    outs:
+      - checkpoints/speaking/
+
+  evaluate:
+    cmd: >
+      python -m evaluation.run_eval
+        --writing-checkpoint checkpoints/writing/
+        --speaking-checkpoint checkpoints/speaking/
+        --split test
+        --output reports/
+    deps:
+      - checkpoints/writing/
+      - checkpoints/speaking/
+      - evaluation/metrics.py
+      - evaluation/report.py
+    outs:
+      - reports/
+
+params:
+  - configs/writing_config.yaml
+  - configs/speaking_config.yaml
+  - configs/calibration_config.yaml
+
+metrics:
+  - reports/test_metrics.json
+
+plots:
+  - reports/test_band_distribution.png
+  - reports/test_calibration.png

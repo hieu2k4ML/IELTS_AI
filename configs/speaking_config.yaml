@@ -1,0 +1,73 @@
+regressors:
+  pr:
+    n_estimators: 500
+    learning_rate: 0.05
+    num_leaves: 31
+    max_depth: -1
+    min_child_samples: 20
+    subsample: 0.8
+    colsample_bytree: 0.8
+    reg_alpha: 0.1
+    reg_lambda: 0.1
+    early_stopping_rounds: 50
+
+  fc:
+    n_estimators: 500
+    learning_rate: 0.05
+    num_leaves: 31
+    max_depth: -1
+    min_child_samples: 20
+    subsample: 0.8
+    colsample_bytree: 0.8
+    reg_alpha: 0.05
+    reg_lambda: 0.1
+    early_stopping_rounds: 50
+
+  lr:
+    n_estimators: 600
+    learning_rate: 0.04
+    num_leaves: 63
+    max_depth: 8
+    min_child_samples: 15
+    subsample: 0.85
+    colsample_bytree: 0.75
+    reg_alpha: 0.1
+    reg_lambda: 0.2
+    early_stopping_rounds: 60
+
+  gr:
+    n_estimators: 600
+    learning_rate: 0.04
+    num_leaves: 63
+    max_depth: 8
+    min_child_samples: 15
+    subsample: 0.85
+    colsample_bytree: 0.75
+    reg_alpha: 0.15
+    reg_lambda: 0.2
+    early_stopping_rounds: 60
+
+services:
+  apa:
+    base_url: "https://apa-service.internal"
+    timeout_seconds: 20.0
+    max_retries: 3
+  gec:
+    base_url: "https://gec-service.internal"
+    timeout_seconds: 15.0
+  vocab:
+    base_url: "https://vocab-service.internal"
+    timeout_seconds: 15.0
+
+features:
+  n_features: 40
+  use_mock_services: false
+
+part_weights:
+  part1: 0.25
+  part2: 0.35
+  part3: 0.40
+
+mlflow:
+  experiment_name: "ielts-speaking-aes"
+  tracking_uri: "http://localhost:5000"
