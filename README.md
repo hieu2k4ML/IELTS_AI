@@ -14,6 +14,7 @@ Hệ thống chấm điểm tự động (AES) cho **IELTS Writing** và **IELTS
 - [Hướng dẫn chi tiết](#hướng-dẫn-chi-tiết)
 - [Cấu hình](#cấu-hình)
 - [Writing Task 2: từ dữ liệu tới API](#writing-task-2-từ-dữ-liệu-tới-api)
+- [Speaking: nhận dạng giọng nói và chấm phát âm](#speaking-nhận-dạng-giọng-nói-và-chấm-phát-âm)
 - [Target Metrics](#target-metrics)
 - [Câu hỏi thường gặp](#câu-hỏi-thường-gặp)
 
@@ -62,7 +63,7 @@ Bài Speaking →  40 features   →  PR / FC / LR / GR  →  Overall band
 | Input | Prompt + Essay text | Audio → transcript → features |
 | Output | TR, CC, LR, GR | PR, FC, LR, GR |
 | Inference | 1 forward pass (logits) | Feature extraction → predict |
-| Services | DeBERTa indicators | APA, GEC, Vocab (external) |
+| Services | DeBERTa indicators | Whisper và APA chạy trên máy; GEC, Vocab (external) |
 
 ---
 
@@ -83,6 +84,9 @@ IELTS_AI/
 │   │   ├── vote_aggregator.py      # Tổng hợp votes, tính divergence
 │   │   └── qc_filter.py            # Filter AGREE / REVIEW / REJECT
 │   ├── writing_task2/              # Tải, làm sạch, chia tập Task 2
+│   ├── speechocean762/             # Câu đọc có điểm phát âm của 5 chuyên gia
+│   ├── ami/                        # Mẫu nói tự nhiên để đo nhận dạng giọng nói
+│   ├── fetch.py                    # Tải file và kiểm tra SHA-256
 │   └── augmentation/
 │       ├── band_balancer.py        # Cân bằng phân phối band điểm
 │       ├── essay_mixer.py          # Ghép đoạn essay cao/thấp
@@ -102,8 +106,14 @@ IELTS_AI/
 │       └── writing_scorer.py       # API chấm điểm Writing
 │
 ├── speaking/
+│   ├── assess.py                   # Chấm phát âm một bản ghi âm từ dòng lệnh
+│   ├── asr.py                      # Nhận dạng giọng nói (Whisper, chạy trên máy)
+│   ├── audio.py                    # Đọc file âm thanh, đo khoảng ngừng
+│   ├── pretrained.py               # Tải các mô hình mở
+│   ├── pronunciation/              # Căn từng âm với audio, train và chấm phát âm
 │   ├── services/
 │   │   ├── apa_client.py           # Pronunciation Assessment (+ Mock)
+│   │   ├── local_apa.py            # Bản chạy trên máy, cùng giao diện với APAClient
 │   │   ├── gec_client.py           # Grammar Error Correction (+ Mock)
 │   │   └── vocab_client.py         # Vocabulary/Relevance (+ Mock)
 │   ├── features/
@@ -130,7 +140,7 @@ IELTS_AI/
 │   └── calibration_config.yaml     # Calibration + safety thresholds
 │
 ├── api/                            # FastAPI + trang demo cho Writing Task 2
-├── results/writing_task2/          # Bảng kết quả và biểu đồ (sinh tự động)
+├── results/                        # Bảng kết quả và biểu đồ (sinh tự động)
 ├── .github/workflows/ci.yml        # Lint + test trên mỗi pull request
 ├── tests/                          # Unit tests (pytest)
 ├── demo_scoring.py                 # Demo không cần GPU/API keys
@@ -387,7 +397,58 @@ curl -X POST http://localhost:8000/v1/writing/task2/score \
   -d '{"prompt": "Some people think ...", "essay": "..."}'
 ```
 
-Các bước trên cũng được khai báo trong `data/dvc.yaml`. Các bước LLM-voting QC, augmentation và train Speaking chưa có entry point nên chưa nằm trong pipeline.
+Các bước trên cũng được khai báo trong `data/dvc.yaml`. Các bước LLM-voting QC và augmentation chưa có entry point nên chưa nằm trong pipeline.
+
+---
+
+## Speaking: nhận dạng giọng nói và chấm phát âm
+
+Hai bước này chạy hoàn toàn trên máy, không cần API key. Whisper chép lại lời nói, sau đó từng âm được so với cách phát âm trong từ điển (giọng Mỹ hoặc Anh đều được) để chấm điểm từng âm, từng từ và cả bài. Cần cài đầy đủ các gói (Bước 4 ở phần [Cài đặt](#cài-đặt)).
+
+> **Chưa có band Speaking.** Kết quả là điểm phát âm 0–100, không phải band IELTS. Chưa tìm thấy dữ liệu công khai nào có điểm giám khảo cho cả bốn tiêu chí Speaking, nên bốn mô hình PR/FC/LR/GR và band tổng chưa được train.
+
+```bash
+python -m speaking.pretrained                     # tải các mô hình mở (khoảng 830 MB)
+python -m data_pipeline.speechocean762.download   # tải dữ liệu có điểm phát âm (khoảng 630 MB)
+python -m speaking.pronunciation.dataset          # căn từng âm với audio (GPU 2 GB: khoảng 20 phút)
+python -m speaking.pronunciation.train            # train, dưới 1 phút
+python -m speaking.assess answer.m4a              # chấm một bản ghi âm
+```
+
+Lệnh cuối nhận wav, mp3, m4a, webm…, không cần cài ffmpeg. Nó in ra lời nói đã chép lại, tốc độ nói, số khoảng ngừng, điểm phát âm và các từ nên luyện lại (dưới 70 điểm).
+
+**Chấm phát âm.** Tương quan với điểm của chuyên gia, đo trên 125 người nói không có trong tập train (1 là giống hệt). Chi tiết: [PRONUNCIATION.md](results/speaking/PRONUNCIATION.md).
+
+| Mức | Mô hình này | Một chuyên gia so với bốn người còn lại | GOPT (mô hình transformer, 2022) |
+|---|---|---|---|
+| Cả câu | **0,704** | 0,777 | 0,742 |
+| Cả câu, chỉ người lớn | **0,834** | 0,835 | — |
+| Độ trôi chảy | **0,735** | 0,768 | 0,753 |
+| Từ | **0,588** | 0,707 | 0,533 |
+| Âm | **0,610** | 0,679 | 0,612 |
+
+Trong các từ bị chấm dưới 70, 64% thật sự bị chuyên gia chấm thấp (người lớn: 75%). Danh sách này bỏ sót khoảng 61% số từ phát âm sai.
+
+**Nhận dạng giọng nói.** Tỉ lệ từ sai là 16% với nói tự nhiên (ghi âm cuộc họp) và 15% với người học đọc câu có sẵn. Chi tiết: [ASR.md](results/speaking/ASR.md).
+
+**Giới hạn cần biết trước khi dùng:**
+
+- Dữ liệu chấm phát âm là câu đọc sẵn của người Trung Quốc. Chưa kiểm chứng với người Việt hay với bài nói tự do.
+- Điểm cho trẻ em kém tin cậy hơn nhiều so với người lớn.
+- Tiếng ồn làm điểm thấp đi: thêm tiếng ồn lớn (10 dB) vào cùng bản ghi thì điểm giảm khoảng 8 trên 100. Nên ghi âm ở chỗ yên tĩnh.
+- Trọng âm của từ không được chấm, vì dữ liệu gần như không có lỗi trọng âm để học.
+- Whisper bỏ gần hết các tiếng "um", "uh" và đôi khi tự sửa lỗi ngữ pháp, nên bản chép lại có thể trôi chảy và đúng hơn lời nói thật.
+
+Tạo lại hai bảng kết quả:
+
+```bash
+python -m data_pipeline.ami.sample                # mẫu nói tự nhiên (tải khoảng 120 MB)
+python -m evaluation.run_asr_eval transcribe      # khoảng 1 giờ trên CPU
+python -m evaluation.run_asr_eval report
+python -m evaluation.run_apa_eval                 # khoảng 7 phút với GPU 2 GB
+```
+
+Nguồn: [speechocean762](https://www.openslr.org/101/) (CC BY 4.0), [AMI](https://groups.inf.ed.ac.uk/ami/corpus/) (CC BY 4.0), [Whisper](https://github.com/openai/whisper) (MIT), [Charsiu](https://github.com/lingjzhu/charsiu) (MIT), [CMUdict](https://github.com/cmusphinx/cmudict) (BSD).
 
 ---
 
@@ -414,7 +475,7 @@ A: Không. Đây là scoring engine — input là bài làm, output là điểm 
 A: Không bắt buộc. Demo và tests chạy hoàn toàn trên CPU. GPU cần thiết khi train T5 Writing model.
 
 **Q: Services APA/GEC/Vocab là gì?**  
-A: Các microservice đánh giá phát âm, ngữ pháp và từ vựng. Trong demo, Mock clients được dùng thay thế. Production cần deploy các service thật hoặc gọi API có sẵn.
+A: Các microservice đánh giá phát âm, ngữ pháp và từ vựng. APA (phát âm) đã có bản chạy trên máy: `LocalAPAClient`. GEC (ngữ pháp) và Vocab (từ vựng) chưa có service thật, demo dùng Mock clients thay thế.
 
 **Q: LLM-voting dùng để làm gì?**  
 A: Kiểm định chất lượng nhãn do giáo viên chấm. Nhiều LLM chấm độc lập, kết quả so với nhãn gốc — nếu lệch quá sẽ flag để review hoặc loại khỏi tập train.

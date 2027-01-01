@@ -3,9 +3,18 @@ Pydantic schemas for Speaking data samples.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from enum import Enum
 
 from pydantic import BaseModel, Field, field_validator
+
+
+@dataclass
+class AudioTimingMetadata:
+    """Speaking time and pauses. None = not measured (kept distinct from "no pauses")."""
+    total_duration_s: float
+    speech_duration_s: float | None = None
+    pause_segments: list[tuple[float, float]] | None = None  # [(start, end), ...]
 
 
 class SpeakingCriteriaScores(BaseModel):
@@ -46,7 +55,7 @@ class APAResponse(BaseModel):
     """Response from Automated Pronunciation Assessment service."""
     overall_score: float = Field(..., ge=0.0, le=100.0)
     phoneme_accuracy: float = Field(..., ge=0.0, le=100.0)
-    stress_accuracy: float = Field(..., ge=0.0, le=100.0)
+    stress_accuracy: float | None = Field(None, ge=0.0, le=100.0)  # None = not measured
     intonation_score: float = Field(..., ge=0.0, le=100.0)
     fluency_score: float = Field(..., ge=0.0, le=100.0)
     raw_response: dict | None = None
@@ -99,6 +108,7 @@ class SpeakingSample(BaseModel):
     audio_path: str | None = None
     audio_duration_seconds: float | None = Field(None, ge=0)
     transcript: str | None = None
+    timing: AudioTimingMetadata | None = None  # measured by the feature extractor if absent
 
     # Human annotation
     human_scores: SpeakingCriteriaScores
