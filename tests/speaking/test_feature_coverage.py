@@ -17,6 +17,7 @@ from speaking.features.feature_extractor import FeatureExtractor, FeatureExtract
 from speaking.features.feature_registry import FEATURE_NAMES, FEATURE_REGISTRY, FeatureRegistry
 from speaking.features.speech_features import SpeechFeatureExtractor
 from speaking.services.apa_client import APAClient
+from speaking.services.gec_client import GECClient
 from speaking.services.vocab_client import VocabClient
 
 TRANSCRIPT = (
@@ -183,6 +184,13 @@ def test_very_short_transcripts_are_not_repetitive(text):
     assert feats["repetition_ratio"] == 0.0
 
 
-def test_vocab_client_leaves_unreported_fields_unknown():
-    r = VocabClient._parse_response({"ttr": 0.5})
-    assert r.collocations_per_100w is None and r.off_topic_probability is None
+def test_grammar_reply_without_a_count_is_an_error():
+    with pytest.raises(KeyError):
+        GECClient._parse_response({"corrected_text": TRANSCRIPT}, TRANSCRIPT)
+
+
+async def test_unreported_vocabulary_values_are_unknown():
+    vocab = _Stub(VocabClient._parse_response({"ttr": 0.5}))
+    feats = await _stub_extractor(vocab=vocab).extract(_sample())
+    unknown = {k for k, v in feats.items() if math.isnan(v)}
+    assert unknown == {f.name for f in FEATURE_REGISTRY if f.source == "vocab"} - {"ttr"}

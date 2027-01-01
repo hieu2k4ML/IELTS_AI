@@ -69,15 +69,15 @@ FEATURE_REGISTRY: list[FeatureDef] = [
 
     # ── LEXICAL RESOURCE ──────────────────────────────────────────────────────
     FeatureDef("ttr", FeatureGroup.LEXICAL,
-               "Type-Token Ratio (unique tokens / total tokens)", "vocab", float, (0, 1)),
+               "Share of different words among 25 in a row (does not fall with length)", "vocab", float, (0, 1)),
     FeatureDef("cefr_b2_plus_ratio", FeatureGroup.LEXICAL,
-               "Fraction of tokens at CEFR B2 or above", "vocab", float, (0, 1)),
+               "Fraction of content words at CEFR B2 or above", "vocab", float, (0, 1)),
     FeatureDef("cefr_c1_plus_ratio", FeatureGroup.LEXICAL,
-               "Fraction of tokens at CEFR C1 or above", "vocab", float, (0, 1)),
+               "Fraction of content words at CEFR C1 or above", "vocab", float, (0, 1)),
     FeatureDef("academic_word_ratio", FeatureGroup.LEXICAL,
-               "Fraction of Academic Word List tokens", "vocab", float, (0, 1)),
+               "Fraction of content words on the New Academic Word List", "vocab", float, (0, 1)),
     FeatureDef("rare_word_ratio", FeatureGroup.LEXICAL,
-               "Fraction of tokens outside top-5000 frequency list", "vocab", float, (0, 1)),
+               "Fraction of content words outside the 5,000 most frequent ones", "vocab", float, (0, 1)),
     FeatureDef("mean_word_length", FeatureGroup.LEXICAL,
                "Average character length of content words", "speech_features", float, (1, 15)),
     FeatureDef("collocations_per_100w", FeatureGroup.LEXICAL,
@@ -85,7 +85,7 @@ FEATURE_REGISTRY: list[FeatureDef] = [
 
     # ── GRAMMAR ───────────────────────────────────────────────────────────────
     FeatureDef("gec_error_density", FeatureGroup.GRAMMAR,
-               "Grammar errors per 100 tokens", "gec", float, (0, 50)),
+               "Grammar errors per 100 words", "gec", float, (0, 50)),
     FeatureDef("morphology_error_ratio", FeatureGroup.GRAMMAR,
                "Morphological errors / total errors", "gec", float, (0, 1)),
     FeatureDef("syntax_error_ratio", FeatureGroup.GRAMMAR,

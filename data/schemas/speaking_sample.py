@@ -72,17 +72,16 @@ class GECResponse(BaseModel):
 
 
 class VocabResponse(BaseModel):
-    """Response from Vocabulary/Relevance assessment service."""
-    ttr: float = Field(..., ge=0.0, le=1.0, description="Type-Token Ratio")
+    """Response from Vocabulary/Relevance assessment service. None = not measured, never 0."""
+    ttr: float | None = Field(None, ge=0.0, le=1.0, description="Type-Token Ratio")
     cefr_distribution: dict[str, float] = Field(
         default_factory=dict,
-        description="Fraction of tokens at each CEFR level (A1..C2)"
+        description="Fraction of content words at each CEFR level (A1..C2)"
     )
-    academic_word_ratio: float = Field(..., ge=0.0, le=1.0)
-    rare_word_ratio: float = Field(..., ge=0.0, le=1.0)
-    semantic_similarity_to_prompt: float = Field(..., ge=0.0, le=1.0)
-    topic_keyword_coverage: float = Field(..., ge=0.0, le=1.0)
-    # None = the service did not report it (kept distinct from a real 0)
+    academic_word_ratio: float | None = Field(None, ge=0.0, le=1.0)
+    rare_word_ratio: float | None = Field(None, ge=0.0, le=1.0)
+    semantic_similarity_to_prompt: float | None = Field(None, ge=0.0, le=1.0)
+    topic_keyword_coverage: float | None = Field(None, ge=0.0, le=1.0)
     collocations_per_100w: float | None = Field(None, ge=0.0)
     off_topic_probability: float | None = Field(None, ge=0.0, le=1.0)
     raw_response: dict | None = None
