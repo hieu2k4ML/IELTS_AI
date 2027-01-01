@@ -1,17 +1,19 @@
 """
 Writing Trainer: wraps HuggingFace Trainer for fine-tuning T5WritingScorer.
-Integrates the MultiCriteriaLoss and MLflow logging.
+Integrates the MultiCriteriaLoss and per-epoch QWK/MAE.
 """
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
 from typing import Any
 
+import numpy as np
 import torch
+from torch.nn.utils.rnn import pad_sequence
 from torch.utils.data import Dataset
-from transformers import Trainer, TrainingArguments
+from transformers import EarlyStoppingCallback, EvalPrediction, Trainer
 
+from evaluation.metrics import mae, quadratic_weighted_kappa, round_half_array, to_integer_bands
 from writing.model.t5_scorer import CRITERIA, T5WritingScorer
 from writing.training.loss import LossConfig, MultiCriteriaLoss
 
@@ -63,42 +65,59 @@ class WritingDataset(Dataset):
         task_types: list[str],
         labels: list[dict[str, float]],
     ) -> "WritingDataset":
-        """Encode a list of samples using the scorer's tokenizer."""
+        """Encode a list of samples using the scorer's tokenizer (unpadded; see collate)."""
         enc = scorer.tokenizer(
             [f"score writing: {tt} {p} [SEP] {e}"
              for tt, p, e in zip(task_types, prompts, essays)],
             max_length=scorer.config.max_input_length,
-            padding=True,
             truncation=True,
-            return_tensors="pt",
         )
-        input_ids = list(enc["input_ids"])
-        masks = list(enc["attention_mask"])
-        return cls(input_ids, masks, labels)
+        return cls(
+            [torch.tensor(x) for x in enc["input_ids"]],
+            [torch.tensor(x) for x in enc["attention_mask"]],
+            labels,
+        )
+
+
+def collate(batch: list[dict[str, torch.Tensor]]) -> dict[str, torch.Tensor]:
+    """Pad to the longest sequence in the batch (T5 pad id and mask value are both 0)."""
+    out = {
+        k: pad_sequence([item[k] for item in batch], batch_first=True, padding_value=0)
+        for k in ("input_ids", "attention_mask")
+    }
+    for c in CRITERIA:
+        out[f"label_{c}"] = torch.stack([item[f"label_{c}"] for item in batch])
+    return out
+
+
+def compute_metrics(eval_pred: EvalPrediction) -> dict[str, float]:
+    """QWK/MAE on half-band rounded scores. Overall = rounded mean of the four criteria."""
+    pred = np.stack(eval_pred.predictions, axis=1)
+    true = np.stack(eval_pred.label_ids, axis=1)
+    columns = {c: (true[:, i], pred[:, i]) for i, c in enumerate(CRITERIA)}
+    columns["overall"] = (true.mean(axis=1), pred.mean(axis=1))
+    metrics: dict[str, float] = {}
+    for name, (t, p) in columns.items():
+        t, p = round_half_array(t), round_half_array(p)
+        metrics[f"qwk_{name}"] = quadratic_weighted_kappa(
+            to_integer_bands(t), to_integer_bands(p))
+        metrics[f"mae_{name}"] = mae(t, p)
+    return metrics
 
 
 # ---------------------------------------------------------------------------
 # Custom Trainer
 # ---------------------------------------------------------------------------
-@dataclass
-class WritingTrainerConfig:
-    output_dir: str = "checkpoints/writing"
-    num_train_epochs: int = 10
-    per_device_train_batch_size: int = 8
-    per_device_eval_batch_size: int = 16
-    learning_rate: float = 3e-5
-    warmup_ratio: float = 0.05
-    weight_decay: float = 0.01
-    eval_strategy: str = "epoch"
-    save_strategy: str = "epoch"
-    load_best_model_at_end: bool = True
-    metric_for_best_model: str = "eval_qwk_overall"
-    greater_is_better: bool = True
-    logging_steps: int = 50
-    fp16: bool = True
-    dataloader_num_workers: int = 4
-    mlflow_experiment: str = "ielts-writing-aes"
-    extra_loss_config: LossConfig = field(default_factory=LossConfig)
+class ResumableEarlyStopping(EarlyStoppingCallback):
+    """Early stopping that can be added when resuming a run that was started without it.
+
+    Trainer replaces its state with the checkpoint's, which has no entry for a new callback, and
+    then raises KeyError at the next save.
+    """
+
+    def on_train_begin(self, args, state, control, **kwargs):
+        super().on_train_begin(args, state, control, **kwargs)
+        state.stateful_callbacks.setdefault(type(self).__name__, self.state())
 
 
 class WritingTrainer(Trainer):
@@ -114,13 +133,16 @@ class WritingTrainer(Trainer):
     ) -> None:
         self.scorer = scorer
         self.loss_fn = MultiCriteriaLoss(loss_config or LossConfig())
-        super().__init__(model=scorer.model, **kwargs)
+        super().__init__(
+            model=scorer.model, data_collator=collate, compute_metrics=compute_metrics, **kwargs
+        )
 
     def compute_loss(
         self,
         model: Any,
         inputs: dict[str, Any],
         return_outputs: bool = False,
+        num_items_in_batch: Any = None,
     ) -> torch.Tensor | tuple[torch.Tensor, Any]:
         input_ids = inputs["input_ids"]
         attention_mask = inputs["attention_mask"]
@@ -141,3 +163,15 @@ class WritingTrainer(Trainer):
             logger.debug("Step %d losses: %s", self.state.global_step, loss_str)
 
         return (total_loss, pred_scores) if return_outputs else total_loss
+
+    def prediction_step(self, model, inputs, prediction_loss_only, ignore_keys=None):
+        inputs = self._prepare_inputs(inputs)
+        with torch.no_grad():
+            loss, scores = self.compute_loss(model, inputs, return_outputs=True)
+        if prediction_loss_only:
+            return loss, None, None
+        return (
+            loss,
+            tuple(scores[c] for c in CRITERIA),
+            tuple(inputs[f"label_{c}"] for c in CRITERIA),
+        )

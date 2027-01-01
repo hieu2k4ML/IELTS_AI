@@ -16,6 +16,7 @@ Usage:
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from enum import Enum
 
@@ -167,6 +168,9 @@ class FeatureRegistry:
                 warnings.append(f"Missing feature: {fdef.name}")
                 continue
             val = features[fdef.name]
+            if math.isnan(val):
+                warnings.append(f"Unavailable feature: {fdef.name}")
+                continue
             lo, hi = fdef.expected_range
             if not (lo <= val <= hi):
                 warnings.append(

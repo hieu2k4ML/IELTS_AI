@@ -1,86 +1,54 @@
+# Writing Task 2 pipeline (run from the repository root: dvc repro data/dvc.yaml).
+# Speaking, LLM label QC and augmentation stages will be added once their entry points exist.
 stages:
-  raw_data_pull:
-    cmd: python -c "import dvc; print('Pull from S3 via DVC')"
+  download:
+    wdir: ..
+    cmd: python -m data_pipeline.writing_task2.download
     deps:
-      - data/.dvc
+      - data_pipeline/writing_task2/download.py
     outs:
       - data/raw/writing/
-      - data/raw/speaking/
 
-  label_qc:
-    cmd: >
-      python -m data_pipeline.label_qc.run_qc
-        --input data/raw/writing/
-        --output data/processed/writing_qc/
-        --config configs/writing_config.yaml
+  prepare:
+    wdir: ..
+    cmd: python -m data_pipeline.writing_task2.prepare
     deps:
       - data/raw/writing/
-      - data_pipeline/label_qc/llm_voter.py
-      - data_pipeline/label_qc/vote_aggregator.py
-      - data_pipeline/label_qc/qc_filter.py
+      - data_pipeline/writing_task2/prepare.py
     outs:
-      - data/processed/writing_qc/
+      - data/processed/writing_task2/
 
-  augment:
-    cmd: >
-      python -m data_pipeline.augmentation.run_augment
-        --input data/processed/writing_qc/
-        --output data/processed/writing_augmented/
+  baselines:
+    wdir: ..
+    cmd: python -m writing.baseline.run_baseline
     deps:
-      - data/processed/writing_qc/
-      - data_pipeline/augmentation/band_balancer.py
-      - data_pipeline/augmentation/essay_mixer.py
-      - data_pipeline/augmentation/llm_generator.py
+      - data/processed/writing_task2/
+      - writing/baseline/
     outs:
-      - data/processed/writing_augmented/
+      - checkpoints/writing_baselines/
 
-  train_writing:
-    cmd: >
-      python -m writing.training.run_train
-        --data data/processed/writing_augmented/
-        --config configs/writing_config.yaml
+  train_t5:
+    wdir: ..
+    cmd: python -m writing.training.run_train
     deps:
-      - data/processed/writing_augmented/
+      - data/processed/writing_task2/
+      - configs/writing_task2_config.yaml
       - writing/model/t5_scorer.py
-      - writing/training/trainer.py
-      - writing/training/loss.py
+      - writing/model/logit_extractor.py
+      - writing/training/
     outs:
-      - checkpoints/writing/
-
-  train_speaking:
-    cmd: >
-      python -m speaking.training.run_train
-        --data data/processed/speaking/
-        --config configs/speaking_config.yaml
-    deps:
-      - data/processed/speaking/
-      - speaking/model/criterion_regressors.py
-    outs:
-      - checkpoints/speaking/
+      - checkpoints/writing_t5/
 
   evaluate:
-    cmd: >
-      python -m evaluation.run_eval
-        --writing-checkpoint checkpoints/writing/
-        --speaking-checkpoint checkpoints/speaking/
-        --split test
-        --output reports/
+    wdir: ..
+    cmd: python -m evaluation.run_eval
     deps:
-      - checkpoints/writing/
-      - checkpoints/speaking/
-      - evaluation/metrics.py
-      - evaluation/report.py
+      - checkpoints/writing_baselines/
+      - checkpoints/writing_t5/
+      - evaluation/run_eval.py
+      - scoring/calibration.py
     outs:
-      - reports/
-
-params:
-  - configs/writing_config.yaml
-  - configs/speaking_config.yaml
-  - configs/calibration_config.yaml
-
-metrics:
-  - reports/test_metrics.json
-
-plots:
-  - reports/test_band_distribution.png
-  - reports/test_calibration.png
+      - checkpoints/writing_calibration/
+    metrics:
+      - results/writing_task2/metrics.json:
+          cache: false

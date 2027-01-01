@@ -4,11 +4,8 @@ import numpy as np
 from evaluation.metrics import (
     quadratic_weighted_kappa,
     mae,
-    rmse,
-    pearson_r,
     band_accuracy,
     full_evaluation_report,
-    to_integer_bands,
 )
 
 

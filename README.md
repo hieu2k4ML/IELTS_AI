@@ -13,8 +13,7 @@ Hệ thống chấm điểm tự động (AES) cho **IELTS Writing** và **IELTS
 - [Chạy nhanh](#chạy-nhanh)
 - [Hướng dẫn chi tiết](#hướng-dẫn-chi-tiết)
 - [Cấu hình](#cấu-hình)
-- [Evaluation](#evaluation)
-- [DVC Pipeline](#dvc-pipeline)
+- [Writing Task 2: từ dữ liệu tới API](#writing-task-2-từ-dữ-liệu-tới-api)
 - [Target Metrics](#target-metrics)
 - [Câu hỏi thường gặp](#câu-hỏi-thường-gặp)
 
@@ -83,12 +82,14 @@ IELTS_AI/
 │   │   ├── llm_voter.py            # Gọi LLM chấm song song (async)
 │   │   ├── vote_aggregator.py      # Tổng hợp votes, tính divergence
 │   │   └── qc_filter.py            # Filter AGREE / REVIEW / REJECT
+│   ├── writing_task2/              # Tải, làm sạch, chia tập Task 2
 │   └── augmentation/
 │       ├── band_balancer.py        # Cân bằng phân phối band điểm
 │       ├── essay_mixer.py          # Ghép đoạn essay cao/thấp
 │       └── llm_generator.py        # Sinh essay band cao bằng LLM
 │
 ├── writing/
+│   ├── baseline/                   # Baseline: length, TF-IDF, LightGBM
 │   ├── model/
 │   │   ├── t5_scorer.py            # T5 distilled → 4 criteria logits
 │   │   ├── logit_extractor.py      # Đọc điểm từ score token positions
@@ -128,7 +129,10 @@ IELTS_AI/
 │   ├── speaking_config.yaml        # LightGBM hyperparams per criterion
 │   └── calibration_config.yaml     # Calibration + safety thresholds
 │
-├── tests/                          # 47 unit tests (pytest)
+├── api/                            # FastAPI + trang demo cho Writing Task 2
+├── results/writing_task2/          # Bảng kết quả và biểu đồ (sinh tự động)
+├── .github/workflows/ci.yml        # Lint + test trên mỗi pull request
+├── tests/                          # Unit tests (pytest)
 ├── demo_scoring.py                 # Demo không cần GPU/API keys
 ├── demo_speaking_async.py          # Demo Speaking với mock services
 ├── conftest.py                     # pytest path setup
@@ -169,7 +173,7 @@ pip install pydantic numpy pandas scipy scikit-learn matplotlib seaborn \
 ### Bước 3 — Cài thêm cho Writing model (tuỳ chọn)
 
 ```bash
-pip install torch transformers datasets accelerate sentencepiece
+pip install torch "transformers<5" datasets accelerate sentencepiece
 ```
 
 ### Bước 4 — Cài đầy đủ từ pyproject.toml
@@ -209,8 +213,8 @@ python -X utf8 demo_speaking_async.py
 ### Unit Tests
 
 ```bash
-python -m pytest tests/ -v
-# Expected: 47 passed ✅
+pip install -e ".[test]"     # test cần cả torch, transformers và fastapi
+python -m pytest -n auto
 ```
 
 ---
@@ -344,51 +348,52 @@ safety:
 
 ---
 
-## Evaluation
+## Writing Task 2: từ dữ liệu tới API
 
-### Chạy evaluation thủ công
-
-```bash
-python -m evaluation.run_eval \
-    --writing-checkpoint checkpoints/writing/ \
-    --speaking-checkpoint checkpoints/speaking/ \
-    --split test \
-    --output reports/
-```
-
-### MLflow UI
+Chạy lần lượt từ thư mục gốc:
 
 ```bash
-mlflow ui --port 5000
-# Mở: http://localhost:5000
+python -m data_pipeline.writing_task2.download   # tải dữ liệu, kiểm tra SHA-256
+python -m data_pipeline.writing_task2.prepare    # làm sạch, chia tập theo đề bài
+python -m writing.baseline.run_baseline          # 4 baseline
+python -m writing.training.run_train             # fine-tune T5 (GPU 2 GB: khoảng 1 giờ)
+python -m evaluation.run_eval                    # calibration, bảng kết quả, lỗi theo band
+uvicorn api.app:app --port 8000                  # API và demo tại http://localhost:8000
 ```
 
-MLflow tự động log: QWK, MAE, ±0.5 accuracy, confusion matrix, calibration curve.
+Kết quả đầy đủ: [results/writing_task2/RESULTS.md](results/writing_task2/RESULTS.md).
 
----
+Tóm tắt trên tập test (1.202 bài, đề không xuất hiện khi train), điểm Overall:
 
-## DVC Pipeline
+| Mô hình | QWK | MAE | Lệch ≤ 0,5 band | Lệch ≤ 1,0 band |
+|---|---|---|---|---|
+| Luôn đoán trung bình | 0,000 | 1,10 | 34% | 60% |
+| LightGBM trên feature bề mặt | 0,273 | 1,03 | 40% | 66% |
+| **flan-t5-small fine-tune** (dùng trong API) | **0,566** | **0,81** | **55%** | **78%** |
+
+Mô hình còn xa [mục tiêu](#target-metrics) và vẫn co điểm về giữa: bài có nhãn ≤ 4,5 bị chấm cao hơn khoảng 1 band, bài ≥ 8,0 bị chấm thấp hơn khoảng 1,1 band. Thí nghiệm trên bộ Kaggle: [KAGGLE.md](results/writing_task2/KAGGLE.md).
+
+**Giới hạn cần biết trước khi dùng:**
+
+- Nhãn do hệ thống chấm tự động Writing9 tạo ra, **không phải giám khảo IELTS**. Kết quả đo mức đồng thuận với hệ thống đó, không phải với người chấm.
+- Nhãn từng tiêu chí chủ yếu nằm trong khoảng 4–9, nên mô hình gần như không thể chấm dưới 4.
+- Luật "lạc đề" chưa hoạt động trong API vì các mô hình DeBERTa chưa có trọng số đã train.
+
+Gọi API:
 
 ```bash
-# Lần đầu khởi tạo
-dvc init
-
-# Kéo data từ S3
-dvc pull
-
-# Chạy toàn bộ pipeline (QC → Augment → Train → Eval)
-dvc repro
-
-# Xem metrics
-dvc metrics show
-
-# So sánh các lần chạy
-dvc plots show
+curl -X POST http://localhost:8000/v1/writing/task2/score \
+  -H "Content-Type: application/json" \
+  -d '{"prompt": "Some people think ...", "essay": "..."}'
 ```
+
+Các bước trên cũng được khai báo trong `data/dvc.yaml`. Các bước LLM-voting QC, augmentation và train Speaking chưa có entry point nên chưa nằm trong pipeline.
 
 ---
 
 ## Target Metrics
+
+Đây là **mục tiêu**, chưa phải kết quả đạt được.
 
 | Metric | Target | Ý nghĩa |
 |--------|--------|---------|

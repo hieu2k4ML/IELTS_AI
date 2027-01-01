@@ -63,6 +63,8 @@ class VocabClient:
             rare_word_ratio=float(raw.get("rare_word_ratio", 0.0)),
             semantic_similarity_to_prompt=float(raw.get("semantic_similarity", 0.5)),
             topic_keyword_coverage=float(raw.get("keyword_coverage", 0.5)),
+            collocations_per_100w=raw.get("collocations_per_100w"),
+            off_topic_probability=raw.get("off_topic_probability"),
             raw_response=raw,
         )
 
@@ -82,6 +84,8 @@ class MockVocabClient:
             rare_word_ratio=0.05,
             semantic_similarity_to_prompt=0.75,
             topic_keyword_coverage=0.60,
+            collocations_per_100w=3.0,
+            off_topic_probability=0.05,
         )
 
     async def aclose(self) -> None:

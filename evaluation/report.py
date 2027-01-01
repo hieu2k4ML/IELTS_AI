@@ -13,7 +13,6 @@ import pandas as pd
 import seaborn as sns
 
 from evaluation.metrics import (
-    full_evaluation_report,
     multi_criterion_report,
     to_integer_bands,
 )

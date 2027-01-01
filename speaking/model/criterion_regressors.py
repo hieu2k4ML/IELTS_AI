@@ -17,7 +17,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
-from sklearn.model_selection import KFold
 
 logger = logging.getLogger(__name__)
 
@@ -85,8 +84,11 @@ class CriterionRegressorSuite:
                 verbose=cfg.verbose,
             )
         else:
+            from sklearn.impute import SimpleImputer
             from sklearn.linear_model import Ridge
-            return Ridge(alpha=1.0)
+            from sklearn.pipeline import make_pipeline
+            # Unavailable features arrive as NaN, which Ridge cannot handle
+            return make_pipeline(SimpleImputer(keep_empty_features=True), Ridge(alpha=1.0))
 
     def fit(
         self,

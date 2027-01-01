@@ -5,7 +5,6 @@ hay external API keys. Chạy được ngay sau khi pip install.
 Chạy:
     python demo_scoring.py
 """
-import sys
 import numpy as np
 from rich.console import Console
 from rich.table import Table
@@ -21,7 +20,7 @@ console = Console(force_terminal=True, highlight=False)
 def demo_aggregation():
     console.rule("[bold cyan]1. IELTS Score Aggregation")
 
-    from scoring.aggregator import IELTSAggregator, round_half
+    from scoring.aggregator import IELTSAggregator
 
     # Ví dụ: thí sinh có Task1 thấp hơn Task2
     task1 = {"tr": 5.5, "cc": 6.0, "lr": 5.5, "gr": 6.0}
@@ -135,7 +134,7 @@ def demo_safety_rules():
         if applied:
             console.print(f"  [red]Rules applied:[/red] {', '.join(applied)}")
         else:
-            console.print(f"  [green]No rules triggered[/green]")
+            console.print("  [green]No rules triggered[/green]")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -144,7 +143,7 @@ def demo_safety_rules():
 def demo_metrics():
     console.rule("[bold cyan]3. Evaluation Metrics")
 
-    from evaluation.metrics import multi_criterion_report, quadratic_weighted_kappa, to_integer_bands
+    from evaluation.metrics import multi_criterion_report
 
     rng = np.random.default_rng(42)
 
@@ -229,7 +228,7 @@ def demo_qc_filter():
     console.rule("[bold cyan]5. Label QC Filter Demo")
 
     from data.schemas.writing_sample import WritingCriteriaScores, WritingSample
-    from data_pipeline.label_qc.vote_aggregator import DivergenceReport, VoteStats, VoteAggregator
+    from data_pipeline.label_qc.vote_aggregator import DivergenceReport, VoteStats
     from data_pipeline.label_qc.qc_filter import QCFilter, QCFilterConfig
 
     # Simulate 4 essays with different QC outcomes
