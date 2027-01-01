@@ -1,0 +1,36 @@
+# Fine-tuning config actually used for the results in results/writing_task2/.
+# Sized for a 2 GB GPU (Quadro M1000M, ~25 min/epoch); with more memory use
+# google/flan-t5-base, a larger batch and lambda_qwk > 0.
+model:
+  name_or_path: "google/flan-t5-small"
+  max_input_length: 512
+
+training:                       # passed to transformers.TrainingArguments
+  output_dir: "checkpoints/writing_t5"
+  num_train_epochs: 4            # resuming to epoch 7 did not raise validation QWK (0.537 -> 0.536)
+  per_device_train_batch_size: 4
+  gradient_accumulation_steps: 2
+  optim: "adafactor"            # far less optimizer memory than AdamW
+  per_device_eval_batch_size: 8
+  learning_rate: 3.0e-4
+  warmup_ratio: 0.05
+  weight_decay: 0.01
+  eval_strategy: "epoch"
+  save_strategy: "epoch"
+  save_total_limit: 2
+  load_best_model_at_end: true
+  metric_for_best_model: "eval_qwk_overall"
+  greater_is_better: true
+  logging_steps: 25
+  group_by_length: true
+  seed: 42
+  report_to: "none"
+
+early_stopping_patience: 2       # epochs without a better validation QWK
+
+loss:
+  lambda_tr: 0.25
+  lambda_cc: 0.25
+  lambda_lr: 0.25
+  lambda_gr: 0.25
+  lambda_qwk: 0.0               # the QWK proxy needs a batch far larger than 4 to be meaningful

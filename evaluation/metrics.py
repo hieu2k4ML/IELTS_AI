@@ -101,6 +101,11 @@ def to_integer_bands(scores: np.ndarray) -> np.ndarray:
     return np.round(np.asarray(scores) * 2).astype(int)
 
 
+def round_half_array(scores: np.ndarray) -> np.ndarray:
+    """IELTS rounding to the nearest half band (ties up); same rule as scoring.round_half."""
+    return np.floor(np.clip(np.asarray(scores, dtype=float), 0.0, 9.0) * 2 + 0.5) / 2
+
+
 def full_evaluation_report(
     y_true: np.ndarray,
     y_pred: np.ndarray,

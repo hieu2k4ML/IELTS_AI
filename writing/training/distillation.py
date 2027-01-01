@@ -17,8 +17,8 @@ from typing import TYPE_CHECKING
 import torch
 import torch.nn.functional as F
 
-from writing.model.logit_extractor import CRITERION_SCORE_POSITIONS
-from writing.training.loss import MultiCriteriaLoss, LossConfig
+from writing.model.t5_scorer import CRITERION_SCORE_POSITIONS
+from writing.training.loss import LossConfig, MultiCriteriaLoss
 
 if TYPE_CHECKING:
     from writing.model.t5_scorer import T5WritingScorer
@@ -44,7 +44,7 @@ class DistillationLoss(torch.nn.Module):
     def __init__(self, config: DistillationConfig | None = None) -> None:
         super().__init__()
         self.config = config or DistillationConfig()
-        self.hard_loss = MultiCriteriaLoss(config.hard_loss_config or LossConfig())
+        self.hard_loss = MultiCriteriaLoss(self.config.hard_loss_config or LossConfig())
         self.T = self.config.temperature
 
     def _kl_on_score_vocab(
