@@ -1,9 +1,8 @@
 """Tests for QC filter logic."""
 import pytest
-import numpy as np
 
 from data.schemas.writing_sample import WritingCriteriaScores, WritingSample, WritingQCLabel
-from data_pipeline.label_qc.vote_aggregator import DivergenceReport, VoteAggregator, VoteStats
+from data_pipeline.label_qc.vote_aggregator import DivergenceReport, VoteStats
 from data_pipeline.label_qc.qc_filter import QCFilter, QCFilterConfig
 
 

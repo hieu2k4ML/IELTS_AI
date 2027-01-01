@@ -8,10 +8,10 @@ Returns:
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Literal
 
-from writing.model.deberta_indicators import DeBERTaIndicatorConfig, DeBERTaIndicatorModels, IndicatorOutput, TaskResponseFlag
+from writing.model.deberta_indicators import DeBERTaIndicatorConfig, DeBERTaIndicatorModels, IndicatorOutput
 from writing.model.t5_scorer import T5ScorerConfig, T5WritingScorer
 
 CRITERIA = ("tr", "cc", "lr", "gr")

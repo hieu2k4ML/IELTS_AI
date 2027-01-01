@@ -7,7 +7,6 @@ Rules are prioritised: harder constraints (score cap) applied last.
 from __future__ import annotations
 
 import logging
-import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 

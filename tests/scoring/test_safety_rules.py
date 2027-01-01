@@ -1,15 +1,12 @@
 """Tests for SafetyRuleEngine."""
-import pytest
 from scoring.safety_rules import (
     HighFillerRatioRule,
     OffTopicCapRule,
-    RepetitionCapRule,
     SafetyRuleEngine,
     SilenceDominatedRule,
     TooShortSpeechRule,
     TooShortWritingRule,
     DEFAULT_WRITING_RULES,
-    DEFAULT_SPEAKING_RULES,
 )
 
 
