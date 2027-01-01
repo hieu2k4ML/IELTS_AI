@@ -1,6 +1,6 @@
 """
-Feature Extractor: orchestrates APA/GEC/Vocab service calls and local
-SpeechFeatureExtractor to produce the full ~40-feature vector.
+Feature Extractor: listens to the audio (pauses, transcript), then orchestrates
+APA/GEC/Vocab and the local SpeechFeatureExtractor to produce the full ~40-feature vector.
 """
 from __future__ import annotations
 
@@ -8,19 +8,24 @@ import asyncio
 import logging
 import math
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 
 from data.schemas.speaking_sample import (
     APAResponse,
+    AudioTimingMetadata,
     GECResponse,
     SpeakingSample,
     VocabResponse,
 )
+from speaking.asr import WhisperASR
+from speaking.audio import load_audio, measure_timing
 from speaking.features.feature_registry import FEATURE_NAMES, FeatureRegistry
-from speaking.features.speech_features import AudioTimingMetadata, SpeechFeatureExtractor
+from speaking.features.speech_features import SpeechFeatureExtractor
 from speaking.services.apa_client import APAClient, MockAPAClient
 from speaking.services.gec_client import GECClient, MockGECClient
+from speaking.services.local_apa import LocalAPAClient
 from speaking.services.vocab_client import MockVocabClient, VocabClient
 
 logger = logging.getLogger(__name__)
@@ -35,21 +40,23 @@ class FeatureExtractorConfig:
 
 class FeatureExtractor:
     """
-    Full pipeline: services → local features → validated feature vector.
+    Full pipeline: audio → services → local features → validated feature vector.
 
     Usage:
-        extractor = FeatureExtractor(apa_client, gec_client, vocab_client)
+        extractor = FeatureExtractor(LocalAPAClient(), gec_client, vocab_client, asr=WhisperASR())
         features = await extractor.extract(sample)
     """
 
     def __init__(
         self,
-        apa_client: APAClient | MockAPAClient | None = None,
+        apa_client: APAClient | LocalAPAClient | MockAPAClient | None = None,
         gec_client: GECClient | MockGECClient | None = None,
         vocab_client: VocabClient | MockVocabClient | None = None,
         config: FeatureExtractorConfig | None = None,
+        asr: WhisperASR | None = None,
     ) -> None:
-        cfg = config or FeatureExtractorConfig()
+        cfg = self.config = config or FeatureExtractorConfig()
+        self.asr = asr
         if cfg.use_mock_services:
             self.apa = MockAPAClient()
             self.gec = MockGECClient()
@@ -66,9 +73,10 @@ class FeatureExtractor:
         """
         Run all extraction for a single SpeakingSample.
 
-        Updates sample.apa_response, sample.gec_response, sample.vocab_response
-        and returns the merged feature dict.
+        Updates sample.timing, sample.transcript (if it was missing), sample.apa_response,
+        sample.gec_response, sample.vocab_response and returns the merged feature dict.
         """
+        await asyncio.to_thread(self._listen, sample)
         transcript = sample.transcript or ""
 
         # Call external services in parallel
@@ -114,7 +122,7 @@ class FeatureExtractor:
         self, samples: list[SpeakingSample]
     ) -> list[dict[str, float]]:
         """Extract features for a list of samples with limited concurrency."""
-        sem = asyncio.Semaphore(3)
+        sem = asyncio.Semaphore(self.config.concurrency)
 
         async def _guarded(s: SpeakingSample) -> dict[str, float]:
             async with sem:
@@ -134,11 +142,31 @@ class FeatureExtractor:
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
+    def _audio_uri(self, sample: SpeakingSample) -> str | None:
+        if not sample.audio_path or "://" in sample.audio_path:
+            return sample.audio_path
+        return str(Path(self.config.audio_base_path) / sample.audio_path)
+
+    def _listen(self, sample: SpeakingSample) -> None:
+        """Measure pauses and, if there is no transcript, write one. Local files only."""
+        uri = self._audio_uri(sample)
+        transcribe = self.asr is not None and sample.transcript is None
+        if not uri or not Path(uri).is_file() or not (transcribe or sample.timing is None):
+            return
+        try:
+            audio = load_audio(uri)
+            sample.timing = sample.timing or measure_timing(audio)
+            if transcribe:
+                sample.transcript = self.asr.transcribe(audio)
+        except Exception as exc:
+            logger.warning("Could not process the audio of %s: %s", sample.sample_id, exc)
+
     async def _call_apa(self, sample: SpeakingSample) -> APAResponse | None:
-        if not sample.audio_path:
+        uri = self._audio_uri(sample)
+        if not uri:
             return None
         try:
-            return await self.apa.assess_uri(sample.audio_path)
+            return await self.apa.assess_uri(uri, sample.transcript)
         except Exception as exc:
             logger.warning("APA service failed for %s: %s", sample.sample_id, exc)
             return None
@@ -204,14 +232,9 @@ class FeatureExtractor:
 
     @staticmethod
     def _extract_timing_metadata(sample: SpeakingSample) -> AudioTimingMetadata | None:
-        if sample.audio_duration_seconds is None:
-            return None
-        dur = sample.audio_duration_seconds
-        return AudioTimingMetadata(
-            total_duration_s=dur,
-            speech_duration_s=dur * 0.85,  # heuristic if no alignment
-            pause_segments=[],
-        )
+        if sample.timing is None and sample.audio_duration_seconds is not None:
+            return AudioTimingMetadata(sample.audio_duration_seconds)  # pauses stay unknown
+        return sample.timing
 
     @staticmethod
     def _merge(*dicts: dict[str, float | None]) -> dict[str, float]:
