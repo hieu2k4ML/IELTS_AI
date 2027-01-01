@@ -4,7 +4,6 @@ Pydantic schemas for Speaking data samples.
 from __future__ import annotations
 
 from enum import Enum
-from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -74,6 +73,9 @@ class VocabResponse(BaseModel):
     rare_word_ratio: float = Field(..., ge=0.0, le=1.0)
     semantic_similarity_to_prompt: float = Field(..., ge=0.0, le=1.0)
     topic_keyword_coverage: float = Field(..., ge=0.0, le=1.0)
+    # None = the service did not report it (kept distinct from a real 0)
+    collocations_per_100w: float | None = Field(None, ge=0.0)
+    off_topic_probability: float | None = Field(None, ge=0.0, le=1.0)
     raw_response: dict | None = None
 
 

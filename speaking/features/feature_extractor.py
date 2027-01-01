@@ -6,11 +6,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from dataclasses import dataclass
 
 import numpy as np
 
-from data.schemas.speaking_sample import SpeakingSample
+from data.schemas.speaking_sample import (
+    APAResponse,
+    GECResponse,
+    SpeakingSample,
+    VocabResponse,
+)
 from speaking.features.feature_registry import FEATURE_NAMES, FeatureRegistry
 from speaking.features.speech_features import AudioTimingMetadata, SpeechFeatureExtractor
 from speaking.services.apa_client import APAClient, MockAPAClient
@@ -83,14 +89,25 @@ class FeatureExtractor:
         local_feats = self.speech_extractor.extract(transcript, timing)
 
         # Merge all features
-        merged = self._merge(apa_resp.__dict__, gec_resp.__dict__, vocab_resp.__dict__, local_feats)
+        merged = self._merge(
+            self._apa_features(apa_resp),
+            self._gec_features(gec_resp),
+            self._vocab_features(vocab_resp),
+            local_feats,
+        )
 
-        # Validate & log warnings
-        warnings = self.registry.validate(merged)
-        for w in warnings:
+        # NaN = "not measured". Never substitute 0.0: for most features 0 is a real,
+        # very bad (or very good) value and would silently bias the score.
+        sample.features = {k: merged.get(k, math.nan) for k in FEATURE_NAMES}
+
+        unavailable = [k for k, v in sample.features.items() if math.isnan(v)]
+        if unavailable:
+            logger.warning(
+                "%s: %d/%d features unavailable: %s",
+                sample.sample_id, len(unavailable), len(FEATURE_NAMES), ", ".join(unavailable),
+            )
+        for w in self.registry.validate(sample.features):
             logger.debug("Feature validation: %s", w)
-
-        sample.features = {k: merged.get(k, 0.0) for k in FEATURE_NAMES}
         return sample.features
 
     async def extract_batch(
@@ -111,51 +128,85 @@ class FeatureExtractor:
         """Return feature matrix [N, n_features] from pre-extracted samples."""
         rows = []
         for s in samples:
-            rows.append([s.features.get(f, 0.0) for f in FEATURE_NAMES])
+            rows.append([s.features.get(f, math.nan) for f in FEATURE_NAMES])
         return np.array(rows, dtype=np.float32)
 
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
-    async def _call_apa(self, sample: SpeakingSample):
+    async def _call_apa(self, sample: SpeakingSample) -> APAResponse | None:
+        if not sample.audio_path:
+            return None
         try:
-            if sample.audio_path:
-                return await self.apa.assess_uri(sample.audio_path)
+            return await self.apa.assess_uri(sample.audio_path)
         except Exception as exc:
             logger.warning("APA service failed for %s: %s", sample.sample_id, exc)
-        from data.schemas.speaking_sample import APAResponse
-        return APAResponse(
-            overall_score=0, phoneme_accuracy=0,
-            stress_accuracy=0, intonation_score=0, fluency_score=0
-        )
+            return None
 
-    async def _call_gec(self, transcript: str):
+    async def _call_gec(self, transcript: str) -> GECResponse | None:
         try:
             return await self.gec.correct(transcript)
         except Exception as exc:
             logger.warning("GEC service failed: %s", exc)
-            from data.schemas.speaking_sample import GECResponse
-            return GECResponse(error_count=0, token_count=max(len(transcript.split()), 1),
-                               error_density=0.0)
+            return None
 
-    async def _call_vocab(self, prompt: str, transcript: str):
+    async def _call_vocab(self, prompt: str, transcript: str) -> VocabResponse | None:
         try:
             return await self.vocab.assess(prompt, transcript)
         except Exception as exc:
             logger.warning("Vocab service failed: %s", exc)
-            from data.schemas.speaking_sample import VocabResponse
-            return VocabResponse(
-                ttr=0.5, cefr_distribution={}, academic_word_ratio=0.0,
-                rare_word_ratio=0.0, semantic_similarity_to_prompt=0.5,
-                topic_keyword_coverage=0.5
-            )
+            return None
+
+    # Service response field names differ from registry names, so the mapping is explicit.
+    @staticmethod
+    def _apa_features(r: APAResponse | None) -> dict[str, float | None]:
+        if r is None:
+            return {}
+        return {
+            "apa_overall": r.overall_score,
+            "phoneme_accuracy": r.phoneme_accuracy,
+            "stress_accuracy": r.stress_accuracy,
+            "intonation_score": r.intonation_score,
+            "fluency_score_apa": r.fluency_score,
+        }
+
+    @staticmethod
+    def _gec_features(r: GECResponse | None) -> dict[str, float | None]:
+        if r is None:
+            return {}
+        feats: dict[str, float | None] = {"gec_error_density": r.error_density}
+        # Errors reported without a type breakdown -> the ratios are unknown, not 0
+        if r.error_count == 0 or r.error_types:
+            for kind in ("morphology", "syntax", "agreement", "tense"):
+                feats[f"{kind}_error_ratio"] = (
+                    r.error_types.get(kind, 0) / r.error_count if r.error_count else 0.0
+                )
+        return feats
+
+    @staticmethod
+    def _vocab_features(r: VocabResponse | None) -> dict[str, float | None]:
+        if r is None:
+            return {}
+        feats: dict[str, float | None] = {
+            "ttr": r.ttr,
+            "academic_word_ratio": r.academic_word_ratio,
+            "rare_word_ratio": r.rare_word_ratio,
+            "semantic_sim_to_prompt": r.semantic_similarity_to_prompt,
+            "keyword_coverage": r.topic_keyword_coverage,
+            "collocations_per_100w": r.collocations_per_100w,
+            "off_topic_probability": r.off_topic_probability,
+        }
+        if r.cefr_distribution:
+            c1_plus = sum(r.cefr_distribution.get(lv, 0.0) for lv in ("C1", "C2"))
+            feats["cefr_c1_plus_ratio"] = c1_plus
+            feats["cefr_b2_plus_ratio"] = c1_plus + r.cefr_distribution.get("B2", 0.0)
+        return feats
 
     @staticmethod
     def _extract_timing_metadata(sample: SpeakingSample) -> AudioTimingMetadata | None:
         if sample.audio_duration_seconds is None:
             return None
         dur = sample.audio_duration_seconds
-        words = (sample.transcript or "").split()
         return AudioTimingMetadata(
             total_duration_s=dur,
             speech_duration_s=dur * 0.85,  # heuristic if no alignment
@@ -163,11 +214,6 @@ class FeatureExtractor:
         )
 
     @staticmethod
-    def _merge(*dicts: dict) -> dict[str, float]:
-        """Flatten multiple response dicts into one feature dict."""
-        merged: dict[str, float] = {}
-        for d in dicts:
-            for k, v in d.items():
-                if isinstance(v, (int, float)) and not isinstance(v, bool):
-                    merged[k] = float(v)
-        return merged
+    def _merge(*dicts: dict[str, float | None]) -> dict[str, float]:
+        """Merge feature dicts, dropping values that were not measured (None)."""
+        return {k: float(v) for d in dicts for k, v in d.items() if v is not None}

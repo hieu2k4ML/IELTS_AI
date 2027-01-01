@@ -74,7 +74,7 @@ class SpeakingScorer:
 
         # Build feature matrix
         X = np.array(
-            [[s.features.get(f, 0.0) for f in FEATURE_NAMES] for s in samples],
+            [[s.features.get(f, np.nan) for f in FEATURE_NAMES] for s in samples],
             dtype=np.float32,
         )
 

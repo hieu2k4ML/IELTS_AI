@@ -7,6 +7,7 @@ These are the features in the registry sourced from "speech_features"
 """
 from __future__ import annotations
 
+import math
 import re
 import statistics
 from dataclasses import dataclass
@@ -39,7 +40,7 @@ SUBORDINATORS: frozenset[str] = frozenset({
 class AudioTimingMetadata:
     """
     Optional timing metadata from VAD / forced alignment.
-    If not provided, duration-based features default to None.
+    If not provided, duration-based features are NaN (unknown).
     """
     total_duration_s: float
     speech_duration_s: float
@@ -79,9 +80,8 @@ class SpeechFeatureExtractor:
         filler_tokens = [t for t in tokens if t in FILLER_WORDS]
         feats["filler_ratio"] = len(filler_tokens) / n_tokens
         feats["total_word_count"] = float(len(tokens))
-        feats["mean_word_length"] = (
-            statistics.mean(len(t) for t in tokens if t.isalpha()) if tokens else 0.0
-        )
+        word_lengths = [len(t) for t in tokens if t.isalpha()]
+        feats["mean_word_length"] = statistics.mean(word_lengths) if word_lengths else 0.0
 
         if timing is not None:
             dur = max(timing.total_duration_s, 1e-3)
@@ -98,13 +98,13 @@ class SpeechFeatureExtractor:
             feats["mean_pause_duration_s"] = statistics.mean(pauses) if pauses else 0.0
             feats["max_pause_duration_s"] = max(pauses) if pauses else 0.0
         else:
-            # Defaults when no audio timing available
+            # No audio timing: unknown, not zero
             for k in [
                 "audio_duration_s", "speech_ratio", "pause_ratio",
                 "speech_rate_wpm", "articulation_rate_wpm",
                 "n_pauses", "mean_pause_duration_s", "max_pause_duration_s",
             ]:
-                feats[k] = 0.0
+                feats[k] = math.nan
 
         # ── Grammar / Syntax ─────────────────────────────────────────────────
         sent_lengths = [len(self._tokenize(s)) for s in sentences if s.strip()]
@@ -144,7 +144,7 @@ class SpeechFeatureExtractor:
         ]
         unique_3grams = set(ngrams_3)
         feats["repetition_ratio"] = (
-            1.0 - len(unique_3grams) / max(len(ngrams_3), 1)
+            1.0 - len(unique_3grams) / len(ngrams_3) if ngrams_3 else 0.0
         )
         feats["anaphora_ratio"] = pronouns / n_sentences
 
