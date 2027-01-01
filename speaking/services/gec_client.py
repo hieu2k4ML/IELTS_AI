@@ -57,12 +57,12 @@ class GECClient:
 
     @staticmethod
     def _parse_response(raw: dict, original: str) -> GECResponse:
-        tokens = len(original.split())
-        error_count = int(raw.get("error_count", 0))
+        tokens = max(len(original.split()), 1)
+        error_count = raw["error_count"]  # missing from the reply: an error, never "no mistakes"
         return GECResponse(
             error_count=error_count,
-            token_count=max(tokens, 1),
-            error_density=error_count / max(tokens, 1) * 100,
+            token_count=tokens,
+            error_density=error_count / tokens * 100,
             error_types=raw.get("error_types", {}),
             corrected_transcript=raw.get("corrected_text"),
             raw_response=raw,

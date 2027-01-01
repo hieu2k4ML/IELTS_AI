@@ -1,4 +1,4 @@
-# Writing Task 2 and Speaking pronunciation (run from the repository root: dvc repro data/dvc.yaml).
+# Writing Task 2 and Speaking (run from the repository root: dvc repro data/dvc.yaml).
 # LLM label QC and augmentation stages will be added once their entry points exist.
 stages:
   download:
@@ -59,14 +59,17 @@ stages:
       - python -m speaking.pretrained
       - python -m data_pipeline.speechocean762.download
       - python -m data_pipeline.ami.sample
+      - python -m data_pipeline.nict_jle.download
     deps:
       - speaking/pretrained.py
       - data_pipeline/speechocean762/download.py
       - data_pipeline/ami/sample.py
+      - data_pipeline/nict_jle/download.py
     outs:
       - checkpoints/pretrained/
       - data/raw/speechocean762/
       - data/raw/ami/
+      - data/raw/nict_jle/
 
   pronunciation:
     wdir: ..
@@ -81,22 +84,43 @@ stages:
       - data/processed/speechocean762/
       - checkpoints/pronunciation/
 
+  disfluency:
+    wdir: ..
+    cmd: python -m speaking.language.train_disfluency
+    deps:
+      - checkpoints/pretrained/
+      - data/raw/nict_jle/
+      - data_pipeline/nict_jle/load.py
+      - speaking/language/disfluency.py
+      - speaking/language/train_disfluency.py
+    outs:
+      - checkpoints/disfluency/
+
   speaking_evaluate:
     wdir: ..
     cmd:
       - python -m evaluation.run_asr_eval transcribe
       - python -m evaluation.run_asr_eval report
       - python -m evaluation.run_apa_eval
+      - python -m evaluation.run_language_eval run
+      - python -m evaluation.run_language_eval report
     deps:
       - checkpoints/pretrained/
       - checkpoints/pronunciation/
+      - checkpoints/disfluency/
       - data/raw/ami/
+      - data/raw/nict_jle/
       - data/processed/speechocean762/
+      - data/processed/writing_task2/
       - speaking/asr.py
+      - speaking/language/
       - evaluation/run_asr_eval.py
       - evaluation/run_apa_eval.py
+      - evaluation/run_language_eval.py
     metrics:
       - results/speaking/asr_metrics.json:
           cache: false
       - results/speaking/pronunciation_metrics.json:
+          cache: false
+      - results/speaking/language_metrics.json:
           cache: false

@@ -26,6 +26,8 @@ from speaking.features.speech_features import SpeechFeatureExtractor
 from speaking.services.apa_client import APAClient, MockAPAClient
 from speaking.services.gec_client import GECClient, MockGECClient
 from speaking.services.local_apa import LocalAPAClient
+from speaking.services.local_gec import LocalGECClient
+from speaking.services.local_vocab import LocalVocabClient
 from speaking.services.vocab_client import MockVocabClient, VocabClient
 
 logger = logging.getLogger(__name__)
@@ -43,15 +45,16 @@ class FeatureExtractor:
     Full pipeline: audio → services → local features → validated feature vector.
 
     Usage:
-        extractor = FeatureExtractor(LocalAPAClient(), gec_client, vocab_client, asr=WhisperASR())
+        extractor = FeatureExtractor(
+            LocalAPAClient(), LocalGECClient(), LocalVocabClient(), asr=WhisperASR())
         features = await extractor.extract(sample)
     """
 
     def __init__(
         self,
         apa_client: APAClient | LocalAPAClient | MockAPAClient | None = None,
-        gec_client: GECClient | MockGECClient | None = None,
-        vocab_client: VocabClient | MockVocabClient | None = None,
+        gec_client: GECClient | LocalGECClient | MockGECClient | None = None,
+        vocab_client: VocabClient | LocalVocabClient | MockVocabClient | None = None,
         config: FeatureExtractorConfig | None = None,
         asr: WhisperASR | None = None,
     ) -> None:

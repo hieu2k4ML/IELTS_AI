@@ -56,13 +56,14 @@ class VocabClient:
 
     @staticmethod
     def _parse_response(raw: dict) -> VocabResponse:
+        # Whatever the reply leaves out stays None = unknown
         return VocabResponse(
-            ttr=float(raw.get("ttr", 0.5)),
+            ttr=raw.get("ttr"),
             cefr_distribution=raw.get("cefr_distribution", {}),
-            academic_word_ratio=float(raw.get("academic_word_ratio", 0.0)),
-            rare_word_ratio=float(raw.get("rare_word_ratio", 0.0)),
-            semantic_similarity_to_prompt=float(raw.get("semantic_similarity", 0.5)),
-            topic_keyword_coverage=float(raw.get("keyword_coverage", 0.5)),
+            academic_word_ratio=raw.get("academic_word_ratio"),
+            rare_word_ratio=raw.get("rare_word_ratio"),
+            semantic_similarity_to_prompt=raw.get("semantic_similarity"),
+            topic_keyword_coverage=raw.get("keyword_coverage"),
             collocations_per_100w=raw.get("collocations_per_100w"),
             off_topic_probability=raw.get("off_topic_probability"),
             raw_response=raw,
