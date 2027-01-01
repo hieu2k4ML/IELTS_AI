@@ -1,5 +1,5 @@
-# Writing Task 2 pipeline (run from the repository root: dvc repro data/dvc.yaml).
-# Speaking, LLM label QC and augmentation stages will be added once their entry points exist.
+# Writing Task 2 and Speaking pronunciation (run from the repository root: dvc repro data/dvc.yaml).
+# LLM label QC and augmentation stages will be added once their entry points exist.
 stages:
   download:
     wdir: ..
@@ -51,4 +51,52 @@ stages:
       - checkpoints/writing_calibration/
     metrics:
       - results/writing_task2/metrics.json:
+          cache: false
+
+  speaking_download:
+    wdir: ..
+    cmd:
+      - python -m speaking.pretrained
+      - python -m data_pipeline.speechocean762.download
+      - python -m data_pipeline.ami.sample
+    deps:
+      - speaking/pretrained.py
+      - data_pipeline/speechocean762/download.py
+      - data_pipeline/ami/sample.py
+    outs:
+      - checkpoints/pretrained/
+      - data/raw/speechocean762/
+      - data/raw/ami/
+
+  pronunciation:
+    wdir: ..
+    cmd:
+      - python -m speaking.pronunciation.dataset
+      - python -m speaking.pronunciation.train
+    deps:
+      - checkpoints/pretrained/
+      - data/raw/speechocean762/
+      - speaking/pronunciation/
+    outs:
+      - data/processed/speechocean762/
+      - checkpoints/pronunciation/
+
+  speaking_evaluate:
+    wdir: ..
+    cmd:
+      - python -m evaluation.run_asr_eval transcribe
+      - python -m evaluation.run_asr_eval report
+      - python -m evaluation.run_apa_eval
+    deps:
+      - checkpoints/pretrained/
+      - checkpoints/pronunciation/
+      - data/raw/ami/
+      - data/processed/speechocean762/
+      - speaking/asr.py
+      - evaluation/run_asr_eval.py
+      - evaluation/run_apa_eval.py
+    metrics:
+      - results/speaking/asr_metrics.json:
+          cache: false
+      - results/speaking/pronunciation_metrics.json:
           cache: false

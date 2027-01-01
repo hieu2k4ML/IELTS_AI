@@ -6,14 +6,17 @@ import pytest
 
 from data.schemas.speaking_sample import (
     APAResponse,
+    AudioTimingMetadata,
     GECResponse,
     SpeakingCriteriaScores,
     SpeakingSample,
     VocabResponse,
 )
+from speaking.features import feature_extractor
 from speaking.features.feature_extractor import FeatureExtractor, FeatureExtractorConfig
 from speaking.features.feature_registry import FEATURE_NAMES, FEATURE_REGISTRY, FeatureRegistry
 from speaking.features.speech_features import SpeechFeatureExtractor
+from speaking.services.apa_client import APAClient
 from speaking.services.vocab_client import VocabClient
 
 TRANSCRIPT = (
@@ -30,6 +33,7 @@ def _sample(**overrides) -> SpeakingSample:
         transcript=TRANSCRIPT,
         audio_path="audio/s1.wav",
         audio_duration_seconds=60.0,
+        timing=AudioTimingMetadata(60.0, 50.0, [(10.0, 11.5), (30.0, 30.8)]),
         human_scores=SpeakingCriteriaScores(pr=6, fc=6, lr=6, gr=6),
         human_overall=6.0,
     )
@@ -39,8 +43,10 @@ def _sample(**overrides) -> SpeakingSample:
 class _Stub:
     def __init__(self, response=None, error=None):
         self.response, self.error = response, error
+        self.calls = []
 
     async def _reply(self, *args, **kwargs):
+        self.calls.append(args)
         if self.error:
             raise self.error
         return self.response
@@ -104,8 +110,63 @@ async def test_failed_service_gives_nan_not_zero(service):
     assert np.isnan(extractor.to_feature_matrix([sample])).sum() == len(missing)
 
 
+async def test_pauses_reach_the_features():
+    feats = await _stub_extractor().extract(_sample())
+    expected = {"n_pauses": 2, "mean_pause_duration_s": 1.15, "max_pause_duration_s": 1.5,
+                "pause_ratio": 1 / 6, "speech_ratio": 5 / 6}
+    assert {k: feats[k] for k in expected} == pytest.approx(expected)
+
+
+async def test_pauses_are_unknown_when_only_the_duration_is():
+    feats = await _stub_extractor().extract(_sample(timing=None))
+    missing = {k for k, v in feats.items() if math.isnan(v)}
+    assert missing == {"n_pauses", "mean_pause_duration_s", "max_pause_duration_s",
+                       "pause_ratio", "speech_ratio", "articulation_rate_wpm"}
+    assert feats["audio_duration_s"] == 60 and feats["speech_rate_wpm"] > 0
+
+
+async def test_a_recording_is_transcribed_and_its_pauses_measured(tmp_path, monkeypatch):
+    (tmp_path / "answer.wav").write_bytes(b"audio")
+    timing = AudioTimingMetadata(20.0, 15.0, [(5.0, 10.0)])
+    monkeypatch.setattr(feature_extractor, "load_audio", lambda path: np.zeros(16_000))
+    monkeypatch.setattr(feature_extractor, "measure_timing", lambda audio: timing)
+
+    class Recogniser:
+        def transcribe(self, audio):
+            return "I like tea."
+
+    extractor = _stub_extractor()
+    extractor.asr = Recogniser()
+    extractor.config.audio_base_path = str(tmp_path)
+    sample = _sample(audio_path="answer.wav", transcript=None, timing=None)
+    feats = await extractor.extract(sample)
+    assert sample.transcript == "I like tea." and feats["total_word_count"] == 3
+    assert feats["pause_ratio"] == pytest.approx(0.25)
+    # Pronunciation can only be scored against the words that were said
+    assert extractor.apa.calls == [(str(tmp_path / "answer.wav"), "I like tea.")]
+
+
+async def test_unreadable_audio_gives_nan(tmp_path):
+    (tmp_path / "broken.wav").write_bytes(b"not audio")
+    sample = _sample(audio_path=str(tmp_path / "broken.wav"), timing=None)
+    feats = await _stub_extractor().extract(sample)
+    assert math.isnan(feats["pause_ratio"]) and feats["total_word_count"] > 0
+
+
+async def test_stress_that_was_not_measured_is_unknown():
+    apa = _Stub(APAResponse(overall_score=11, phoneme_accuracy=12, intonation_score=14,
+                            fluency_score=15))
+    feats = await _stub_extractor(apa=apa).extract(_sample())
+    assert math.isnan(feats["stress_accuracy"]) and feats["apa_overall"] == 11
+
+
+def test_apa_reply_without_a_score_is_an_error():
+    with pytest.raises(ValueError):
+        APAClient._parse_response({"overall_score": 70})
+
+
 async def test_missing_audio_duration_gives_nan():
-    feats = await _stub_extractor().extract(_sample(audio_duration_seconds=None))
+    feats = await _stub_extractor().extract(_sample(audio_duration_seconds=None, timing=None))
     assert math.isnan(feats["pause_ratio"]) and math.isnan(feats["speech_rate_wpm"])
     assert feats["total_word_count"] > 0
 

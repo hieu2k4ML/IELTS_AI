@@ -10,7 +10,8 @@ from __future__ import annotations
 import math
 import re
 import statistics
-from dataclasses import dataclass
+
+from data.schemas.speaking_sample import AudioTimingMetadata
 
 # Filler word set (can be extended via config)
 FILLER_WORDS: frozenset[str] = frozenset({
@@ -34,18 +35,6 @@ SUBORDINATORS: frozenset[str] = frozenset({
     "unless", "until", "whereas", "after", "before", "as",
     "even though", "so that", "in order that",
 })
-
-
-@dataclass
-class AudioTimingMetadata:
-    """
-    Optional timing metadata from VAD / forced alignment.
-    If not provided, duration-based features are NaN (unknown).
-    """
-    total_duration_s: float
-    speech_duration_s: float
-    pause_segments: list[tuple[float, float]]  # [(start, end), ...]
-    word_timestamps: list[tuple[str, float, float]] | None = None  # [(word, start, end)]
 
 
 class SpeechFeatureExtractor:
@@ -83,28 +72,29 @@ class SpeechFeatureExtractor:
         word_lengths = [len(t) for t in tokens if t.isalpha()]
         feats["mean_word_length"] = statistics.mean(word_lengths) if word_lengths else 0.0
 
+        # Timing that was not measured is unknown, not zero
+        for k in [
+            "audio_duration_s", "speech_ratio", "pause_ratio",
+            "speech_rate_wpm", "articulation_rate_wpm",
+            "n_pauses", "mean_pause_duration_s", "max_pause_duration_s",
+        ]:
+            feats[k] = math.nan
         if timing is not None:
             dur = max(timing.total_duration_s, 1e-3)
-            speech_dur = max(timing.speech_duration_s, 1e-3)
-
             feats["audio_duration_s"] = timing.total_duration_s
-            feats["speech_ratio"] = timing.speech_duration_s / dur
-            feats["pause_ratio"] = 1.0 - feats["speech_ratio"]
             feats["speech_rate_wpm"] = len(tokens) / dur * 60.0
-            feats["articulation_rate_wpm"] = len(tokens) / speech_dur * 60.0
 
-            pauses = [e - s for s, e in timing.pause_segments if e - s > 0.3]
-            feats["n_pauses"] = float(len(pauses))
-            feats["mean_pause_duration_s"] = statistics.mean(pauses) if pauses else 0.0
-            feats["max_pause_duration_s"] = max(pauses) if pauses else 0.0
-        else:
-            # No audio timing: unknown, not zero
-            for k in [
-                "audio_duration_s", "speech_ratio", "pause_ratio",
-                "speech_rate_wpm", "articulation_rate_wpm",
-                "n_pauses", "mean_pause_duration_s", "max_pause_duration_s",
-            ]:
-                feats[k] = math.nan
+            if timing.speech_duration_s is not None:
+                speech_dur = max(timing.speech_duration_s, 1e-3)
+                feats["speech_ratio"] = timing.speech_duration_s / dur
+                feats["pause_ratio"] = 1.0 - feats["speech_ratio"]
+                feats["articulation_rate_wpm"] = len(tokens) / speech_dur * 60.0
+
+            if timing.pause_segments is not None:
+                pauses = [e - s for s, e in timing.pause_segments if e - s > 0.3]
+                feats["n_pauses"] = float(len(pauses))
+                feats["mean_pause_duration_s"] = statistics.mean(pauses) if pauses else 0.0
+                feats["max_pause_duration_s"] = max(pauses) if pauses else 0.0
 
         # ── Grammar / Syntax ─────────────────────────────────────────────────
         sent_lengths = [len(self._tokenize(s)) for s in sentences if s.strip()]

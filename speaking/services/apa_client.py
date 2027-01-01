@@ -90,14 +90,8 @@ class APAClient:
 
     @staticmethod
     def _parse_response(raw: dict) -> APAResponse:
-        return APAResponse(
-            overall_score=float(raw.get("overall_score", 0)),
-            phoneme_accuracy=float(raw.get("phoneme_accuracy", 0)),
-            stress_accuracy=float(raw.get("stress_accuracy", 0)),
-            intonation_score=float(raw.get("intonation_score", 0)),
-            fluency_score=float(raw.get("fluency_score", 0)),
-            raw_response=raw,
-        )
+        # A score missing from the reply is an error, never a 0
+        return APAResponse.model_validate({**raw, "raw_response": raw})
 
     async def aclose(self) -> None:
         await self._client.aclose()
