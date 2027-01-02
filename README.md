@@ -22,48 +22,42 @@ Hệ thống chấm điểm tự động (AES) cho **IELTS Writing** và **IELTS
 
 ## Tổng quan
 
-Hệ thống nhận bài thi IELTS thật (essay hoặc audio) và trả ra điểm band theo đúng thang của IELTS:
+Hệ thống có hai nhánh, chạy hoàn toàn trên máy (không cần API key ngoài):
 
 ```
-Bài Writing  →  T5 distilled  →  TR / CC / LR / GR  →  Overall band
-Bài Speaking →  40 features   →  PR / FC / LR / GR  →  Overall band
+Writing Task 2 → flan-t5-small + ensemble + kiểm tra lạc đề → TR / CC / LR / GR → Overall (0–9, step 0.5)
+Speaking       → Whisper + phát âm + ngữ pháp + từ vựng + độ đúng đề → 38/40 đặc trưng & nhận xét chi tiết
 ```
 
-**Không phải chatbot.** Đây là scoring engine — input là bài làm, output là điểm số.
+- **Writing Task 2** đã có API và demo web, học từ điểm của hệ thống chấm tự động Writing9 (không phải giám khảo IELTS).
+- **Speaking** hiện trả về điểm phát âm 0–100, mật độ lỗi ngữ pháp, chỉ số từ vựng và đánh giá đúng đề — **chưa trả band IELTS** vì chưa có dữ liệu công khai có nhãn giám khảo cho 4 tiêu chí.
+
+**Không phải chatbot.** Đây là scoring engine — input là bài làm, output là điểm số và nhận xét.
 
 ---
 
 ## Kiến trúc hệ thống
 
 ```
-┌─────────────────── DATA PIPELINE ────────────────────────┐
-│  S3 (raw) → DVC versioning → LLM-Voting QC → Augment    │
-└───────────────────────────────────────────────────────────┘
-          │                            │
-  ┌── WRITING ──┐              ┌── SPEAKING ──┐
-  │ T5 enc-dec  │              │ APA / GEC /  │
-  │ ~290M param │              │ Vocab service│
-  │ 4 criteria  │              │ → 40 features│
-  │ 1 fwd pass  │              │ → LightGBM   │
-  └─────────────┘              └──────────────┘
-          │                            │
-          └────────── SCORING ─────────┘
-                   │ Calibration
-                   │ Safety Rules
-                   │ IELTS Aggregator
-                   ↓
-              Band Score (0–9, step 0.5)
+  ┌────────── WRITING TASK 2 ──────────┐      ┌─────────── SPEAKING ───────────┐
+  │ flan-t5-small (~77M) + TF-IDF/LGBM │      │ Whisper (ASR) → Charsiu (APA)  │
+  │ Chọn model theo từng tiêu chí      │      │ Disfluency + BART (GEC)        │
+  │ RelevanceModel (kiểm tra lạc đề)   │      │ Wordlists + RelevanceModel     │
+  └─────────────────┬──────────────────┘      └───────────────┬────────────────┘
+                    ↓                                         ↓
+         Calibration + Safety Rules                 38/40 đặc trưng + nhận xét
+         → Band Score (0–9, step 0.5)               (4 LightGBM band chưa train)
 ```
 
 ### Hai nhánh chấm điểm
 
-| | **Writing** | **Speaking** |
+| | **Writing Task 2** | **Speaking** |
 |--|------------|-------------|
-| Model | T5 encoder-decoder distilled | LightGBM regressor × 4 |
-| Input | Prompt + Essay text | Audio → transcript → features |
-| Output | TR, CC, LR, GR | PR, FC, LR, GR |
-| Inference | 1 forward pass (logits) | Feature extraction → predict |
-| Services | DeBERTa indicators | Whisper, APA, GEC, Vocab: đều chạy trên máy, không cần API key |
+| Model | `flan-t5-small` (~77M) + `ensemble` (`tfidf`, `lgbm`, `t5`) | `Whisper`, `Charsiu`, `granite-embedding`, `gec-bart-base` (LightGBM band chưa train) |
+| Input | Prompt + Essay text | Audio → transcript → 38/40 features |
+| Output | TR, CC, LR, GR + Overall (0–9) | Phát âm (0–100), lỗi ngữ pháp, từ vựng, độ đúng đề |
+| Inference | 1 forward pass (logits) + embedding lạc đề | Chạy hoàn toàn trên máy, không cần API key |
+| Kiểm tra lạc đề | `RelevanceModel` (`granite-embedding-small`) | `RelevanceModel` (`granite-embedding-small`) |
 
 ---
 
@@ -174,24 +168,11 @@ python -m venv .venv
 source .venv/bin/activate
 ```
 
-### Bước 2 — Cài dependencies cơ bản
+### Bước 2 — Cài dependencies từ `pyproject.toml`
 
 ```bash
-pip install pydantic numpy pandas scipy scikit-learn matplotlib seaborn \
-            lightgbm mlflow httpx tenacity rich tqdm \
-            pytest pytest-asyncio pytest-cov
-```
-
-### Bước 3 — Cài thêm cho Writing model (tuỳ chọn)
-
-```bash
-pip install torch "transformers<5" datasets accelerate sentencepiece
-```
-
-### Bước 4 — Cài đầy đủ từ pyproject.toml
-
-```bash
-pip install -e ".[dev]"
+pip install -e ".[test]"     # chạy API, đánh giá và toàn bộ unit test
+pip install -e ".[train]"    # thêm nếu cần fine-tune T5 Writing
 ```
 
 ---
@@ -233,25 +214,22 @@ python -m pytest -n auto
 
 ## Hướng dẫn chi tiết
 
-### 1. Chấm điểm Writing
+### 1. Chấm điểm Writing Task 2
+
+Sau khi đã chạy `run_baseline`, `run_train`, và `run_eval`:
 
 ```python
-from writing.inference.writing_scorer import WritingScorer
+from writing.inference.task2_scorer import Task2Scorer
 
-scorer = WritingScorer(run_indicators=False)  # False = bỏ qua DeBERTa
-result = scorer.score_one(
-    sample_id="my_essay_001",
+scorer = Task2Scorer.load_shipped()
+result = scorer.score(
     prompt="Some people think universities should focus on practical skills. Discuss.",
     essay="Universities have long been debated as institutions...",
-    task_type="task2",   # hoặc "task1"
 )
 
-print(result.tr)          # Task Response score (raw, pre-calibration)
-print(result.cc)          # Coherence & Cohesion
-print(result.lr)          # Lexical Resource
-print(result.gr)          # Grammatical Range & Accuracy
-print(result.raw_overall) # Mean của 4 tiêu chí
-print(result.to_dict())   # Tất cả dưới dạng dict
+print(result.overall)       # Điểm Overall (0–9, step 0.5)
+print(result.criteria)      # {"tr": ..., "cc": ..., "lr": ..., "gr": ...}
+print(result.applied_rules) # Các luật an toàn đã kích hoạt (nếu có)
 ```
 
 ### 2. Chấm điểm Speaking (mock services)
@@ -316,7 +294,7 @@ print(adjusted)      # {"tr": 4.0, "cc": 4.0, "lr": 4.0, "gr": 4.0}
 print(applied_rules) # ["CAP:tr<=4.0:off_topic_essay", ...]
 ```
 
-### 5. Evaluation Metrics
+### 5. Evaluation Metrics (ví dụ minh hoạ với dữ liệu giả)
 
 ```python
 import numpy as np
@@ -326,37 +304,17 @@ y_true = np.array([6.0, 6.5, 7.0, 7.5, 8.0] * 40)
 y_pred = np.array([6.0, 6.5, 7.0, 7.0, 8.0] * 40)
 
 report = full_evaluation_report(y_true, y_pred, criterion_name="overall")
-print(report)
-# {
-#   "overall_qwk":    0.97,
-#   "overall_pearson": 0.98,
-#   "overall_mae":    0.05,
-#   "overall_acc_05": 1.00,
-#   "overall_acc_10": 1.00,
-# }
+print(report)  # kết quả trên mảng mẫu ở trên, không phải kết quả của mô hình thật
 ```
 
 ---
 
 ## Cấu hình
 
-Tất cả hyperparameter nằm trong `configs/`:
-
-| File | Dùng cho |
-|------|----------|
-| `writing_config.yaml` | T5 model size, learning rate, distillation alpha |
-| `speaking_config.yaml` | LightGBM params per criterion, service URLs |
-| `calibration_config.yaml` | Isotonic calibration + safety thresholds |
-
-Thay đổi config mà không cần sửa code:
-
-```yaml
-# configs/calibration_config.yaml
-safety:
-  off_topic_max_score: 4.0    # Điểm trần khi essay lạc đề
-  too_short_min_words: 100    # Số từ tối thiểu
-  max_silence_ratio: 0.60     # Tỉ lệ im lặng tối đa Speaking
-```
+| File | Trạng thái |
+|------|------------|
+| `configs/writing_task2_config.yaml` | Được `writing/training/run_train.py` đọc khi train T5 |
+| `configs/writing_config.yaml`, `speaking_config.yaml`, `calibration_config.yaml` | File tham khảo ban đầu, chưa được mã chạy thực tế đọc |
 
 ---
 
@@ -401,13 +359,22 @@ curl -X POST http://localhost:8000/v1/writing/task2/score \
   -d '{"prompt": "Some people think ...", "essay": "..."}'
 ```
 
+Hoặc chạy bằng Docker (sau khi có trọng số trong `checkpoints/`):
+
+```bash
+# Hoặc tải trọng số đã train từ Hugging Face Hub (~300 MB + 94 MB granite-embedding):
+# python -m writing.pretrained download <hf_repo_id>
+docker build -t ielts-aes .
+docker run -p 8000:8000 -v "${PWD}/checkpoints:/app/checkpoints" ielts-aes
+```
+
 Các bước trên cũng được khai báo trong `data/dvc.yaml`. Các bước LLM-voting QC và augmentation chưa có entry point nên chưa nằm trong pipeline.
 
 ---
 
 ## Speaking: phát âm, ngữ pháp, từ vựng và độ đúng đề
 
-Toàn bộ chạy trên máy, không cần API key. Whisper chép lại lời nói; phát âm được chấm bằng cách căn từng âm với từ điển (giọng Mỹ hoặc Anh đều được); phần ngôn ngữ tách từ nói lặp, sửa từng câu bằng BART để đếm và phân loại lỗi ngữ pháp, đo từ vựng theo các danh sách CEFR/học thuật/tần suất, và so độ đúng đề với câu hỏi. Cần cài đầy đủ các gói (Bước 4 ở phần [Cài đặt](#cài-đặt)).
+Toàn bộ chạy trên máy, không cần API key. Whisper chép lại lời nói; phát âm được chấm bằng cách căn từng âm với từ điển (giọng Mỹ hoặc Anh đều được); phần ngôn ngữ tách từ nói lặp, sửa từng câu bằng BART để đếm và phân loại lỗi ngữ pháp, đo từ vựng theo các danh sách CEFR/học thuật/tần suất, và so độ đúng đề với câu hỏi. Cần cài đầy đủ các gói (Bước 2 ở phần [Cài đặt](#cài-đặt)).
 
 > **Chưa có band Speaking.** Các con số là điểm phát âm 0–100, mật độ lỗi ngữ pháp, chỉ số từ vựng và xác suất lạc đề — **không phải band IELTS**. Chưa tìm thấy dữ liệu công khai nào có điểm giám khảo cho cả bốn tiêu chí Speaking, nên bốn mô hình PR/FC/LR/GR và band tổng chưa được train.
 
@@ -503,8 +470,8 @@ A: Ba phần đánh giá phát âm (APA), ngữ pháp (GEC) và từ vựng (Voc
 **Q: LLM-voting dùng để làm gì?**  
 A: Kiểm định chất lượng nhãn do giáo viên chấm. Nhiều LLM chấm độc lập, kết quả so với nhãn gốc — nếu lệch quá sẽ flag để review hoặc loại khỏi tập train.
 
-**Q: Tại sao dùng T5 thay vì GPT/Claude để chấm Writing?**  
-A: T5 distilled (~290M params) inference nhanh hơn ~10×, chi phí thấp hơn nhiều, và có thể chạy on-premise. Điểm được đọc từ logits (1 forward pass) thay vì generate text.
+**Q: Tại sao dùng `flan-t5-small` thay vì GPT/Claude để chấm Writing?**  
+A: `flan-t5-small` (~77M params) inference nhanh, chi phí thấp, và có thể chạy trên máy. Điểm được đọc từ logits (1 forward pass) thay vì generate text.
 
 **Q: Lỗi UnicodeEncodeError trên Windows?**  
 A: Chạy với: `python -X utf8 <file>.py`

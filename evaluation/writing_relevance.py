@@ -4,7 +4,7 @@ Task 2 off-topic and partial off-topic (topic drift) helpers and benchmark cache
     python -m evaluation.writing_relevance   # computes reports/writing_task2/relevance.json
 
 Thresholds are chosen on `val`, never on `test`:
-    - whole-essay similarity < OFF_TOPIC_SIM (0.80)          -> "off_topic"
+    - whole-essay similarity < OFF_TOPIC_SIM (0.785)         -> "off_topic"
     - second-half similarity < PARTIAL_SECOND_HALF_SIM (0.78) -> "partial" (essays >= 100 words)
 """
 from __future__ import annotations
@@ -19,7 +19,7 @@ from evaluation.predictions import load_split
 from speaking.language.relevance import RelevanceModel
 
 CACHE_PATH = Path("reports/writing_task2/relevance.json")
-OFF_TOPIC_SIM = 0.80
+OFF_TOPIC_SIM = 0.785
 PARTIAL_SECOND_HALF_SIM = 0.78
 PARTIAL_MIN_WORDS = 100
 
