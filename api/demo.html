@@ -61,7 +61,14 @@ $("form").onsubmit = async event => {
     }
     const nodes = [el("div", "Overall"), el("div", data.overall.toFixed(1), "overall"), table,
       el("p", `${data.word_count} từ · mô hình ${data.model}`, "meta")];
-    if (data.applied_rules.length) nodes.push(el("p", "Điểm đã bị giới hạn do bài quá ngắn hoặc lặp từ quá nhiều.", "meta"));
+    if (data.applied_rules.length) {
+      const reasons = [];
+      if (data.applied_rules.some(r => r.includes("off_topic_essay"))) reasons.push("lạc đề");
+      if (data.applied_rules.some(r => r.includes("partial_task_response"))) reasons.push("lạc đề một phần ở nửa sau");
+      if (data.applied_rules.some(r => r.includes("word_count="))) reasons.push("bài quá ngắn");
+      if (data.applied_rules.some(r => r.includes("repetition_ratio="))) reasons.push("lặp từ quá nhiều");
+      nodes.push(el("p", `Điểm đã bị giới hạn do: ${reasons.join(", ") || data.applied_rules.join(", ")}.`, "meta"));
+    }
     show(...nodes);
   } catch { show(el("p", "Không kết nối được máy chủ. Kiểm tra xem API còn chạy không.")); }
   finally { $("submit").disabled = false; $("submit").textContent = "Chấm bài"; }

@@ -20,6 +20,18 @@ by Writing9 is not used: it subtracts 1 to 5 bands from essays under 250 words b
 agree with QWK 0.44 and differ by 0.98 bands on average. Some pairs are
 revised drafts, so this is a reference point for how noisy the labels are, not a strict ceiling.
 
+## Input truncation at 512 tokens
+
+| Split | Essays | ≥ 512 tokens | p95 tokens | Max tokens |
+| --- | --- | --- | --- | --- |
+| train | 5248 | 339 (6.5%) | 521 | 1014 |
+| val | 793 | 21 (2.6%) | 491 | 763 |
+| calib | 799 | 32 (4.0%) | 500 | 897 |
+| test | 1202 | 71 (5.9%) | 527 | 771 |
+| external | 654 | 105 (16.1%) | 579 | 753 |
+
+T5 silently ignores tokens beyond 512. Longer essays are affected especially heavily in the external set.
+
 ## Model comparison (test, overall band)
 
 Brackets are 95% intervals from resampling prompts. TR/CC/LR/GR columns are QWK.
@@ -37,41 +49,68 @@ Brackets are 95% intervals from resampling prompts. TR/CC/LR/GR columns are QWK.
 | ensemble | 0.430 [0.393, 0.458] | 0.851 [0.813, 0.888] | 49.6% | 74.5% | 0.297 | 0.286 | 0.403 | 0.371 |
 | t5 + isotonic | 0.516 [0.469, 0.555] | 0.815 [0.774, 0.867] | 52.9% | 76.4% | 0.316 | 0.228 | 0.526 | 0.522 |
 | ensemble + isotonic | 0.503 [0.458, 0.539] | 0.822 [0.785, 0.864] | 53.2% | 76.0% | 0.345 | 0.317 | 0.487 | 0.479 |
-| **t5** (shipped) | 0.566 [0.517, 0.605] | 0.805 [0.764, 0.855] | 54.6% | 77.9% | 0.270 | 0.287 | 0.572 | 0.572 |
+| t5 | 0.566 [0.517, 0.605] | 0.805 [0.764, 0.855] | 54.6% | 77.9% | 0.270 | 0.287 | 0.572 | 0.572 |
+| per_criterion (no rules) | 0.570 [0.523, 0.607] | 0.785 [0.743, 0.838] | 56.6% | 78.4% | 0.345 | 0.317 | 0.572 | 0.572 |
+| **per_criterion + safety rules** (shipped) | 0.568 [0.520, 0.603] | 0.795 [0.756, 0.844] | 56.3% | 77.8% | 0.346 | 0.317 | 0.565 | 0.567 |
 
-"ensemble" is the plain average of tfidf, lgbm and t5. The shipped variant was selected by validation QWK (overall), before looking at test.
+"ensemble" is the plain average of tfidf, lgbm and t5. "per_criterion" selects the best
+`(model, calibration)` for each criterion strictly on `val` QWK, before looking at `test`.
+The shipped row applies the API safety rules on top.
 
 ## Shipped model per criterion (test)
 
-| Target | QWK | MAE | ±0.5 | ±1.0 |
-| --- | --- | --- | --- | --- |
-| TR | 0.270 | 1.277 | 30.6% | 55.2% |
-| CC | 0.287 | 1.016 | 50.3% | 68.6% |
-| LR | 0.572 | 1.080 | 47.9% | 64.0% |
-| GR | 0.572 | 1.274 | 34.5% | 63.3% |
-| OVERALL | 0.566 | 0.805 | 54.6% | 77.9% |
+| Target | Selected on val | QWK (no rules) | QWK (shipped) | MAE | ±0.5 | ±1.0 |
+| --- | --- | --- | --- | --- | --- | --- |
+| TR | ensemble + isotonic | 0.345 | 0.346 | 1.190 | 37.7% | 58.1% |
+| CC | ensemble + isotonic | 0.317 | 0.317 | 0.913 | 50.6% | 74.6% |
+| LR | t5 | 0.572 | 0.565 | 1.090 | 47.7% | 63.8% |
+| GR | t5 | 0.572 | 0.567 | 1.283 | 34.4% | 63.1% |
+| OVERALL | mean of criteria | 0.570 | 0.568 | 0.795 | 56.3% | 77.8% |
 
-## Errors by labelled band (test, overall)
+## Safety rules and off-topic detection
+
+The shipped evaluation applies the exact same `DEFAULT_WRITING_RULES` as `Task2Scorer`. Thresholds were chosen on `val`, never on `test`.
+
+| Rule | Val triggers | Test triggers |
+| --- | --- | --- |
+| Off-topic (`whole < 0.80`, cap all ≤ 4.0) | 17 | 23 |
+| Topic drift (`2nd half < 0.78`, ≥ 100 words, cap TR ≤ 5.5) | 1 | 0 |
+| Too short (`< 100 words`, cap TR/CC ≤ 4.0) | 1 | 1 |
+| High repetition (`> 0.60`, cap LR ≤ 4.5) | 0 | 2 |
+
+Off-topic detection uses `granite-embedding-small-english-r2` (`RelevanceModel`). On `val`, 2.3% of essays are flagged off-topic and 0.1% as topic drift; on `test`, 1.9% and 0.0%. Note that Writing9 itself contains mispaired/Task-1/spam essays scored up to Band 7+, so capping them reflects intended safety behavior even when it changes agreement with those noisy labels.
+
+| Scenario | Val AUC | Val caught | Test AUC | Test caught |
+| --- | --- | --- | --- | --- |
+| Unrelated essay (whole) | 0.987 | 98.0% | 0.989 | 91.3% |
+| Nearest other prompt (whole) | 0.971 | 49.6% | 0.963 | 34.1% |
+| 25% own + 75% unrelated (whole) | 0.859 | 4.3% | 0.836 | 2.9% |
+| 50% own + 50% unrelated (whole) | 0.769 | 2.5% | 0.734 | 1.7% |
+| 50% own + 50% unrelated (2nd half) | 0.977 | 75.7% | 0.973 | 63.9% |
+
+Whole-essay similarity catches unrelated essays well, but misses mid-essay topic drift (half own + half unrelated). Checking the second half separately raises topic-drift detection sharply.
+
+## Errors by labelled band (test, overall, shipped)
 
 Bias is predicted minus labelled: positive means the model is too generous.
 
 | Labelled band | n | Bias | MAE | ±0.5 | Too high by ≥1 | Too low by ≥1 |
 | --- | --- | --- | --- | --- | --- | --- |
-| ≤ 4.5 | 163 | +1.05 | 1.05 | 42% | 58% | 0% |
-| 5.0–5.5 | 277 | +0.73 | 0.85 | 54% | 45% | 1% |
-| 6.0–6.5 | 285 | +0.28 | 0.75 | 49% | 35% | 15% |
-| 7.0–7.5 | 310 | -0.30 | 0.50 | 79% | 0% | 21% |
-| ≥ 8.0 | 167 | -1.14 | 1.14 | 32% | 0% | 68% |
+| ≤ 4.5 | 163 | +0.82 | 0.87 | 57% | 43% | 0% |
+| 5.0–5.5 | 277 | +0.50 | 0.77 | 58% | 38% | 4% |
+| 6.0–6.5 | 285 | +0.03 | 0.67 | 61% | 18% | 21% |
+| 7.0–7.5 | 310 | -0.54 | 0.58 | 75% | 0% | 25% |
+| ≥ 8.0 | 167 | -1.38 | 1.38 | 11% | 0% | 89% |
 
 ![Predicted vs labelled band](overall_confusion.png)
 
 ![Reliability before and after calibration](reliability.png)
 
-## Other evaluation sets (overall)
+## Other evaluation sets (overall, shipped)
 
 | Set | n | QWK | MAE | ±0.5 |
 | --- | --- | --- | --- | --- |
-| Test vs. Writing9 published overall | 1202 | 0.513 | 0.953 | 50.2% |
-| External (Kaggle / S-GRADES) | 654 | 0.292 | 1.231 | 32.9% |
+| Test vs. Writing9 published overall | 1202 | 0.556 | 0.907 | 51.8% |
+| External (Kaggle / S-GRADES) | 654 | 0.244 | 1.365 | 26.6% |
 
 The external set is a Kaggle dataset (S-GRADES copy) whose grading process is undocumented.

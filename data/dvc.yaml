@@ -45,8 +45,11 @@ stages:
     deps:
       - checkpoints/writing_baselines/
       - checkpoints/writing_t5/
+      - checkpoints/pretrained/granite-embedding-small/
       - evaluation/run_eval.py
+      - evaluation/writing_relevance.py
       - scoring/calibration.py
+      - scoring/safety_rules.py
     outs:
       - checkpoints/writing_calibration/
     metrics:
