@@ -362,8 +362,8 @@ curl -X POST http://localhost:8000/v1/writing/task2/score \
 Hoặc chạy bằng Docker (sau khi có trọng số trong `checkpoints/`):
 
 ```bash
-# Hoặc tải trọng số đã train từ Hugging Face Hub (~300 MB + 94 MB granite-embedding):
-# python -m writing.pretrained download <hf_repo_id>
+# Hoặc tải trọng số đã train từ GitHub Release (~280 MB + 94 MB granite-embedding):
+# python -m writing.pretrained
 docker build -t ielts-aes .
 docker run -p 8000:8000 -v "${PWD}/checkpoints:/app/checkpoints" ielts-aes
 ```
