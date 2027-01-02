@@ -359,6 +359,15 @@ curl -X POST http://localhost:8000/v1/writing/task2/score \
   -d '{"prompt": "Some people think ...", "essay": "..."}'
 ```
 
+Hoặc chạy bằng Docker (sau khi có trọng số trong `checkpoints/`):
+
+```bash
+# Hoặc tải trọng số đã train từ Hugging Face Hub (~300 MB + 94 MB granite-embedding):
+# python -m writing.pretrained download <hf_repo_id>
+docker build -t ielts-aes .
+docker run -p 8000:8000 -v "${PWD}/checkpoints:/app/checkpoints" ielts-aes
+```
+
 Các bước trên cũng được khai báo trong `data/dvc.yaml`. Các bước LLM-voting QC và augmentation chưa có entry point nên chưa nằm trong pipeline.
 
 ---
