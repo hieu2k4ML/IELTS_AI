@@ -47,6 +47,9 @@ def marked(sentence: CheckedSentence) -> str:
 
 def print_grammar(sentences: list[CheckedSentence]) -> None:
     words = sum(s.words for s in sentences)
+    if not words:
+        print("Grammar: no words to check.")
+        return
     mistakes = sum(m.kind != WORD_CHOICE for s in sentences for m in s.mistakes)
     print(f"Grammar: {mistakes} mistakes in {words} words ({100 * mistakes / words:.1f} per 100). "
           "Suggestions, not all of them right:")
@@ -75,7 +78,10 @@ def main(path: str, question: str | None = None) -> None:
     print(f"Speaking time: {timing.total_duration_s:.0f} s, "
           f"{len(transcript.split()) / timing.total_duration_s * 60:.0f} words per minute, "
           f"{len(pauses)} pauses (longest {max(pauses, default=0):.1f} s)")
-    print_pronunciation(PronunciationScorer().score(audio, transcript))
+    try:
+        print_pronunciation(PronunciationScorer().score(audio, transcript))
+    except ValueError as exc:
+        print(f"Pronunciation: not scored ({exc})")
 
     sentences = GrammarChecker().check(transcript)
     said = sum(len(s.split()) for s in split_sentences(transcript))

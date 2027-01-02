@@ -13,12 +13,19 @@ import statistics
 
 from data.schemas.speaking_sample import AudioTimingMetadata
 
-# Filler word set (can be extended via config)
-FILLER_WORDS: frozenset[str] = frozenset({
-    "uh", "um", "er", "erm", "ah", "like", "you know", "i mean",
-    "sort of", "kind of", "basically", "literally", "actually",
-    "right", "okay", "so", "well",
-})
+# Pure hesitation sounds (always fillers)
+HESITATION_FILLERS: frozenset[str] = frozenset({"uh", "um", "er", "erm", "ah"})
+
+# Multi-word conversational fillers
+PHRASE_FILLERS: frozenset[str] = frozenset({"you know", "i mean", "sort of", "kind of"})
+
+# Single words that are only fillers when set off by punctuation (e.g. "Well, ...", ", like,")
+_CONTEXT_FILLERS: tuple[str, ...] = (
+    "like", "basically", "literally", "actually", "right", "okay", "so", "well",
+)
+
+# Kept for backward compatibility (e.g. ERRANT unnecessary-word filtering in grammar.py)
+FILLER_WORDS: frozenset[str] = HESITATION_FILLERS | PHRASE_FILLERS | frozenset(_CONTEXT_FILLERS)
 
 # Discourse markers
 DISCOURSE_MARKERS: frozenset[str] = frozenset({
@@ -35,6 +42,20 @@ SUBORDINATORS: frozenset[str] = frozenset({
     "unless", "until", "whereas", "after", "before", "as",
     "even though", "so that", "in order that",
 })
+
+
+def _alternation(phrases: frozenset[str] | tuple[str, ...]) -> str:
+    return "|".join(re.escape(p) for p in sorted(phrases, key=len, reverse=True))
+
+
+_HESITATION_RE = re.compile(rf"\b(?:{_alternation(HESITATION_FILLERS)})\b", re.I)
+_PHRASE_FILLER_RE = re.compile(rf"\b(?:{_alternation(PHRASE_FILLERS)})\b", re.I)
+_CONTEXT_FILLER_RE = re.compile(
+    rf"(?:^|[.!?]\s+|,\s*)(?:{_alternation(_CONTEXT_FILLERS)})(?=\s*[,?.!]|$)",
+    re.I,
+)
+_SUBORDINATOR_RE = re.compile(rf"\b(?:{_alternation(SUBORDINATORS)})\b", re.I)
+_DISCOURSE_RE = re.compile(rf"\b(?:{_alternation(DISCOURSE_MARKERS)})\b", re.I)
 
 
 class SpeechFeatureExtractor:
@@ -66,8 +87,12 @@ class SpeechFeatureExtractor:
         feats: dict[str, float] = {}
 
         # ── Fluency ─────────────────────────────────────────────────────────
-        filler_tokens = [t for t in tokens if t in FILLER_WORDS]
-        feats["filler_ratio"] = len(filler_tokens) / n_tokens
+        n_fillers = (
+            len(_HESITATION_RE.findall(transcript))
+            + len(_PHRASE_FILLER_RE.findall(transcript))
+            + len(_CONTEXT_FILLER_RE.findall(transcript))
+        )
+        feats["filler_ratio"] = n_fillers / n_tokens
         feats["total_word_count"] = float(len(tokens))
         word_lengths = [len(t) for t in tokens if t.isalpha()]
         feats["mean_word_length"] = statistics.mean(word_lengths) if word_lengths else 0.0
@@ -105,10 +130,7 @@ class SpeechFeatureExtractor:
         )
 
         n_sentences = max(len(sentences), 1)
-        sub_clause_count = sum(
-            1 for s in sentences
-            if any(sub in s.lower() for sub in SUBORDINATORS)
-        )
+        sub_clause_count = sum(1 for s in sentences if _SUBORDINATOR_RE.search(s))
         feats["subordinate_clause_ratio"] = sub_clause_count / n_sentences
 
         passive_count = len(re.findall(
@@ -117,9 +139,7 @@ class SpeechFeatureExtractor:
         feats["passive_voice_ratio"] = passive_count / n_sentences
 
         # ── Discourse ────────────────────────────────────────────────────────
-        disc_count = sum(
-            1 for dm in DISCOURSE_MARKERS if dm in transcript.lower()
-        )
+        disc_count = len(_DISCOURSE_RE.findall(transcript))
         feats["discourse_marker_ratio"] = disc_count / n_tokens * 100
 
         pronouns = len(re.findall(
@@ -141,7 +161,7 @@ class SpeechFeatureExtractor:
         # ── Derived ──────────────────────────────────────────────────────────
         content_words = [
             t for t in tokens
-            if t.isalpha() and t not in FILLER_WORDS
+            if t.isalpha() and t not in HESITATION_FILLERS
                and t not in {"the", "a", "an", "is", "are", "was", "were", "and", "or", "but"}
         ]
         feats["content_word_density"] = len(content_words) / n_tokens

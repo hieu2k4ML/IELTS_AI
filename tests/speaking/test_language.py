@@ -267,3 +267,53 @@ async def test_local_vocabulary_client(monkeypatch, lists, relevance_model):
     assert 0 <= reply.semantic_similarity_to_prompt <= 1
     with pytest.raises(ValueError):
         await client.assess("Describe a house you like.", "")
+
+
+def test_subordinate_clause_ratio_requires_whole_words():
+    from speaking.features.speech_features import SpeechFeatureExtractor
+
+    ext = SpeechFeatureExtractor()
+    # "has", "fast", "was", "easy" contain "as" and "different" contains "if"
+    no_sub = ext.extract("She has a fast car. It was easy and different.")
+    with_sub = ext.extract("She stayed home because it rained. It was easy.")
+    assert no_sub["subordinate_clause_ratio"] == 0.0
+    assert with_sub["subordinate_clause_ratio"] == pytest.approx(0.5)
+
+
+def test_filler_ratio_handles_phrases_and_ordinary_words():
+    from speaking.features.speech_features import SpeechFeatureExtractor
+
+    ext = SpeechFeatureExtractor()
+    plain = ext.extract("I like tea so much and she did well right away.")
+    fillers = ext.extract("You know, I mean, um, it was, like, good.")
+    assert plain["filler_ratio"] == 0.0
+    assert fillers["filler_ratio"] == pytest.approx(4 / 9)
+
+
+def test_assess_handles_hesitation_only_transcript(monkeypatch, capsys):
+    import speaking.assess as assess_mod
+    from data.schemas.speaking_sample import AudioTimingMetadata
+
+    monkeypatch.setattr(assess_mod, "load_audio", lambda p: np.zeros(16_000, dtype=np.float32))
+    monkeypatch.setattr(assess_mod, "measure_timing", lambda a: AudioTimingMetadata(2.0, 0.5, []))
+
+    class _ASR:
+        def transcribe(self, a):
+            return "Um, uh."
+
+    class _Pron:
+        def score(self, a, t):
+            raise ValueError("The transcript has no word with a known pronunciation.")
+
+    monkeypatch.setattr(assess_mod, "WhisperASR", _ASR)
+    monkeypatch.setattr(assess_mod, "PronunciationScorer", _Pron)
+    monkeypatch.setattr(assess_mod, "GrammarChecker", lambda: checker({}))
+    monkeypatch.setattr(vocabulary, "default_word_lists", lambda: {
+        "level": None,
+    })
+    monkeypatch.setattr(assess_mod, "profile", lambda t: vocabulary.VocabularyProfile(0, None, {}, 0, 0, {}))
+
+    assess_mod.main("dummy.wav")
+    out = capsys.readouterr().out
+    assert "Pronunciation: not scored" in out
+    assert "Grammar: no words to check." in out

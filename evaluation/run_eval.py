@@ -306,7 +306,7 @@ _SCENARIO_LABELS = {
     "half_own_second_half": "50% own + 50% unrelated (2nd half)",
 }
 _RULE_LABELS = {
-    "off_topic_essay": f"Off-topic (`whole < {OFF_TOPIC_SIM:.2f}`, cap all ≤ 4.0)",
+    "off_topic_essay": f"Off-topic (`whole < {OFF_TOPIC_SIM:.3f}`, cap all ≤ 4.0)",
     "partial_task_response": (
         f"Topic drift (`2nd half < {PARTIAL_SECOND_HALF_SIM:.2f}`, "
         f"≥ {PARTIAL_MIN_WORDS} words, cap TR ≤ 5.5)"
