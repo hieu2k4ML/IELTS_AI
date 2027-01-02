@@ -381,15 +381,17 @@ Tóm tắt trên tập test (1.202 bài, đề không xuất hiện khi train), 
 |---|---|---|---|---|
 | Luôn đoán trung bình | 0,000 | 1,10 | 34% | 60% |
 | LightGBM trên feature bề mặt | 0,273 | 1,03 | 40% | 66% |
-| **flan-t5-small fine-tune** (dùng trong API) | **0,566** | **0,81** | **55%** | **78%** |
+| flan-t5-small fine-tune | 0,566 | 0,81 | 55% | 78% |
+| **Chọn theo từng tiêu chí + luật an toàn** (dùng trong API) | **0,568** | **0,80** | **56%** | **78%** |
 
-Mô hình còn xa [mục tiêu](#target-metrics) và vẫn co điểm về giữa: bài có nhãn ≤ 4,5 bị chấm cao hơn khoảng 1 band, bài ≥ 8,0 bị chấm thấp hơn khoảng 1,1 band. Thí nghiệm trên bộ Kaggle: [KAGGLE.md](results/writing_task2/KAGGLE.md).
+API chọn mô hình theo từng tiêu chí trên tập `val` (`TR`/`CC`: ensemble + isotonic; `LR`/`GR`: `flan-t5-small`), sau đó áp cùng bộ luật an toàn (`OffTopicCapRule`, `PartialTaskCapRule`, `TooShortWritingRule`, `RepetitionCapRule`) như trong bảng đánh giá. Mô hình còn xa [mục tiêu](#target-metrics) và vẫn co điểm về giữa: bài có nhãn ≤ 4,5 bị chấm cao hơn khoảng 0,82 band, bài ≥ 8,0 bị chấm thấp hơn khoảng 1,38 band. Thí nghiệm trên bộ Kaggle: [KAGGLE.md](results/writing_task2/KAGGLE.md).
 
 **Giới hạn cần biết trước khi dùng:**
 
 - Nhãn do hệ thống chấm tự động Writing9 tạo ra, **không phải giám khảo IELTS**. Kết quả đo mức đồng thuận với hệ thống đó, không phải với người chấm.
 - Nhãn từng tiêu chí chủ yếu nằm trong khoảng 4–9, nên mô hình gần như không thể chấm dưới 4.
-- Luật "lạc đề" chưa hoạt động trong API vì các mô hình DeBERTa chưa có trọng số đã train.
+- T5 cắt bỏ phần sau 512 token (5,9% số bài trên tập `test`, 16,1% trên tập `external`).
+- Kiểm tra lạc đề dùng `granite-embedding-small` (`RelevanceModel`): bắt tốt bài lạc đề hoàn toàn (AUC 0,989 trên `test`), nhưng nếu chỉ so cả bài thì bỏ sót bài trôi chủ đề ở nửa sau (AUC 0,734); kiểm tra riêng nửa sau nâng AUC lên **0,973** (bắt 63,9% trên `test`, 0% báo nhầm).
 
 Gọi API:
 

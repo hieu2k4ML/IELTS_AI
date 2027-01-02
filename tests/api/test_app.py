@@ -15,6 +15,20 @@ class _Constant:
         return np.tile([6.1, 6.6, 7.0, 7.4], (len(X), 1))
 
 
+class _FakeRelevance:
+    """Returns orthogonal vectors when flagged off-topic or drifting in the second half."""
+
+    def __init__(self, whole: float, second: float) -> None:
+        self.whole, self.second = whole, second
+
+    def embed(self, texts):
+        assert len(texts) == 3
+        p = np.array([1.0, 0.0], dtype=np.float32)
+        w = np.array([self.whole, np.sqrt(max(0.0, 1 - self.whole**2))], dtype=np.float32)
+        s = np.array([self.second, np.sqrt(max(0.0, 1 - self.second**2))], dtype=np.float32)
+        return np.stack([p, w, s])
+
+
 @pytest.fixture
 def client():
     app.dependency_overrides[get_scorer] = lambda: Task2Scorer(_Constant(), "stub", None)
@@ -34,6 +48,22 @@ def test_short_essay_is_capped(client):
     body = client.post(URL, json={"prompt": PROMPT, "essay": " ".join(WORDS[:60])}).json()
     assert body["criteria"]["tr"] == body["criteria"]["cc"] == 4.0
     assert len(body["applied_rules"]) == 2
+
+
+def test_off_topic_essay_is_capped():
+    scorer = Task2Scorer(_Constant(), "stub", None, relevance=_FakeRelevance(0.72, 0.72))
+    res = scorer.score(PROMPT, " ".join(WORDS))
+    assert res.criteria == {"tr": 4.0, "cc": 4.0, "lr": 4.0, "gr": 4.0}
+    assert res.overall == 4.0
+    assert len(res.applied_rules) == 4
+    assert all("off_topic_essay" in r for r in res.applied_rules)
+
+
+def test_partial_topic_drift_caps_tr_only():
+    scorer = Task2Scorer(_Constant(), "stub", None, relevance=_FakeRelevance(0.86, 0.72))
+    res = scorer.score(PROMPT, " ".join(WORDS))
+    assert res.criteria == {"tr": 5.5, "cc": 6.5, "lr": 7.0, "gr": 7.5}
+    assert res.applied_rules == ["CAP:tr<=5.5:partial_task_response"]
 
 
 @pytest.mark.parametrize("payload", [
